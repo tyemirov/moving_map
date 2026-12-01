@@ -3,21 +3,21 @@ const vectorServer = "https://computercat:8443/pg_tileserv/";
 const fontServer = "https://computercat:8443/tileserver/";
 const nominatimServer = "https://computercat:8443/nominatim/";
 
+// Source names
 const sourceNames = {
   usCounties: "public.us_counties", // Actual source-layer name for counties
-  usCountiesCentroids: "public.us_counties_centroids", // Actual source-layer name for centroids
-  weatherStations: "public.test_weather_stations",
+  usCountiesCentroids: "public.us_counties_centroid", // Actual source-layer name for centroids
   weatherStationsDaysByTempRange: "public.get_ws_days_by_temp_range",
 };
 
+// Source layers
 const sourceLayers = {
   usCounties: "public.us_counties",
-  usCountiesCentroids: "public.us_counties_centroids",
-  weatherStations: "weather_stations_layer",
-  weatherStationsDaysByTempRange: "ws_stations_layer",
+  usCountiesCentroids: "public.us_counties_centroid",
+  weatherStationsDaysByTempRange: "ws_by_temp_layer",
 };
 
-// Build the URLs dynamically
+// Function to build tile URLs dynamically
 const buildTileUrl = (sourceName, props) =>
   `${vectorServer}/${sourceName}/{z}/{x}/{y}.pbf${props}`;
 
@@ -31,10 +31,9 @@ const vectorUrls = {
     sourceNames.usCountiesCentroids,
     "?properties=county_name"
   ),
-  weatherStations: buildTileUrl(sourceNames.weatherStations, ""),
   weatherStationsDaysByTempRange: buildTileUrl(
     sourceNames.weatherStationsDaysByTempRange,
-    ""
+      "?properties=avg_matching_days_per_year"
   ),
 };
 
@@ -44,7 +43,6 @@ export const config = {
   vectorSources: {
     usCounties: vectorUrls.usCounties,
     usCountiesCentroids: vectorUrls.usCountiesCentroids,
-    weatherStations: vectorUrls.weatherStations,
     weatherStationsDaysByTempRange: vectorUrls.weatherStationsDaysByTempRange,
   },
   nominatimServer: {
@@ -78,18 +76,12 @@ export const mapConfig = {
         minzoom: 4,
         maxzoom: 22,
       },
-      [config.sourceNames.weatherStations]: {
+      [config.sourceNames.weatherStationsDaysByTempRange]: {
         type: "vector",
-        tiles: [config.vectorSources.weatherStations],
-        minzoom: 4,
+        tiles: [config.vectorSources.weatherStationsDaysByTempRange],
+        minzoom: 8,
         maxzoom: 22,
       },
-      // [config.sourceNames.weatherStationsDaysByTempRange]: {
-      //   type: "vector",
-      //   tiles: [config.vectorSources.weatherStationsDaysByTempRange],
-      //   minzoom: 4,
-      //   maxzoom: 22,
-      // },
       "carto-light": {
         type: "raster",
         tiles: [
@@ -101,6 +93,7 @@ export const mapConfig = {
       },
     },
     layers: [
+      // Basemap Raster Layer
       {
         id: "carto-light-layer",
         source: "carto-light",
@@ -134,34 +127,33 @@ export const mapConfig = {
           "text-halo-width": 1,
         },
       },
+      // Choropleth Temperature Layer
       {
-        id: "public.test_weather_stations",
-        source: config.sourceNames.weatherStations,
-        type: "circle",
-        "source-layer": config.sourceLayers.weatherStations,
-        paint: {
-          "circle-radius": 6,
-          "circle-color": "red",
-        },
-        minzoom: 4,
+        id: "us-voronoi-temperature",
+        type: "fill",
+        source: config.sourceNames.weatherStationsDaysByTempRange,
+        "source-layer": config.sourceLayers.weatherStationsDaysByTempRange,
+        minzoom: 8,
         maxzoom: 22,
-      },
-      // {
-      //   id: "public.get_ws_days_by_temp_range",
-      //   source: config.sourceNames.weatherStationsDaysByTempRange,
-      //   type: "circle",
-      //   "source-layer": config.sourceLayers.weatherStationsDaysByTempRange,
-      //   paint: {
-      //     "circle-radius": 10,
-      //     "circle-color": "red",
-      //   },
-      //   minzoom: 4,
-      //   maxzoom: 22,
-      // },
+        paint: {
+          "fill-color": [
+            "interpolate",
+            ["linear"],
+            ["to-number", ["get", "avg_matching_days_per_year"]],
+            0,
+            "white",
+            178,
+            "#CFFDBC",
+            365,
+            "#66FF00",
+          ],
+          "fill-opacity": 0.5,
+        },
+      }
     ],
   },
   center: config.usCenter,
-  zoom: 4,
+  zoom: 5,
   antialias: true,
   attributionControl: false,
 };
