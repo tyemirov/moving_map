@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="Moving Map CI">
+  <node id="1" version="1" lat="38.00" lon="-100.00"/>
+  <node id="2" version="1" lat="38.00" lon="-97.00"/>
+  <node id="3" version="1" lat="41.00" lon="-97.00"/>
+  <node id="4" version="1" lat="41.00" lon="-100.00"/>
+  <node id="5" version="1" lat="39.43" lon="-98.60"/>
+  <node id="6" version="1" lat="39.43" lon="-98.40"/>
+  <node id="7" version="1" lat="39.57" lon="-98.40"/>
+  <node id="8" version="1" lat="39.57" lon="-98.60"/>
+  <node id="9" version="1" lat="39.50" lon="-98.50">
+    <tag k="name" v="Fixtureville"/>
+    <tag k="place" v="town"/>
+  </node>
+  <way id="1" version="1">
+    <nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="1"/>
+  </way>
+  <way id="2" version="1">
+    <nd ref="5"/><nd ref="6"/><nd ref="7"/><nd ref="8"/><nd ref="5"/>
+  </way>
+  <relation id="1" version="1">
+    <member type="way" ref="1" role="outer"/>
+    <tag k="type" v="boundary"/>
+    <tag k="boundary" v="administrative"/>
+    <tag k="admin_level" v="4"/>
+    <tag k="name" v="Fixture State"/>
+  </relation>
+  <relation id="2" version="1">
+    <member type="way" ref="2" role="outer"/>
+    <tag k="type" v="boundary"/>
+    <tag k="boundary" v="administrative"/>
+    <tag k="admin_level" v="6"/>
+    <tag k="name" v="Fixture County"/>
+  </relation>
+</osm>

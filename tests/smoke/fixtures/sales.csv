@@ -1,0 +1,3 @@
+State,ZipCode,TaxRegionName,EstimatedCombinedRate,StateRate,EstimatedCountyRate,EstimatedCityRate,EstimatedSpecialRate,RiskLevel
+KS,00001,"Fixtureville, County",0.06,0.05,0.01,0,0,1
+KS,00001,"Fixtureville, County",0.08,0.05,0.03,0,0,1

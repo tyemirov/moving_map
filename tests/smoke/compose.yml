@@ -1,0 +1,57 @@
+services:
+  timescale:
+    image: !reset null
+    ports: !reset []
+    volumes:
+      - timescale:/var/lib/postgresql/data
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/postgresql/moving-map.conf
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=128MB
+      - -c
+      - timescaledb.max_background_workers=4
+      - -c
+      - max_parallel_workers=2
+      - -c
+      - max_worker_processes=12
+
+  tileserver:
+    image: !reset null
+    ports: !reset []
+
+  pg_tileserv:
+    image: !reset null
+    ports: !reset []
+
+  nominatim:
+    ports: !reset []
+    environment:
+      THREADS: 2
+      IMPORT_US_POSTCODES: "false"
+      IMPORT_GB_POSTCODES: "false"
+      IMPORT_WIKIPEDIA: "false"
+      IMPORT_TIGER_ADDRESSES: "false"
+      PBF_URL: ""
+      PBF_PATH: /fixture/search.osm
+      REPLICATION_URL: ""
+      POSTGRES_SHARED_BUFFERS: 256MB
+      POSTGRES_MAINTENANCE_WORK_MEM: 256MB
+    # A flatnode file for the fixture's region is unnecessary.
+    volumes: !override
+      - nominatim:/var/lib/postgresql/14/main
+      - ../tests/smoke/fixtures/search.osm:/fixture/search.osm:ro
+
+  nginx:
+    ports: !override
+      - "127.0.0.1::443"
+    restart: "no"
+
+volumes:
+  timescale:
+  nominatim:

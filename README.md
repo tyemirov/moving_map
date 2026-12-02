@@ -42,6 +42,25 @@ with `MOVING_MAP_ENV_FILE`.
 
 Stop the stack with `bash images/stop.sh` using the same project and environment.
 
+## Regression tests
+
+GitHub Actions runs the regression tests on pushes and pull requests to `master`.
+The tests build the frontend and Docker images, check data imports and rollback,
+and exercise the HTTPS map, tiles, and geocoding in Chromium before and after a
+stack restart.
+
+Run the same checks on Linux amd64 with Node.js 22, Docker Compose, Python 3,
+curl, and OpenSSL. The tests create and remove their own database volumes and
+use the small datasets in `tests/smoke/fixtures`.
+
+```sh
+git submodule update --init images/CrunchyData/pg_tileserv
+npm ci --prefix frontend
+npm run build --prefix frontend
+(cd frontend && npx --no-install playwright install --with-deps --only-shell chromium)
+bash tests/smoke/run.sh
+```
+
 ## Data tools
 
 `bash data/scripts/dpsql.sh 'SELECT current_database()'` runs SQL in the selected
