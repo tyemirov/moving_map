@@ -1,1 +1,111 @@
-# moving_map
+# Moving Map
+
+## Run the recovered stack
+
+Initialize the pinned pg_tileserv checkout and configure `.env` using `.env.example`.
+Use the credentials of the restored PostgreSQL and Nominatim databases. The
+recovered Timescale image uses PostgreSQL 16, PostGIS 3.4, and TimescaleDB 2.16.1
+on Linux amd64. Nominatim 4.4 uses PostgreSQL 14.
+
+```sh
+git submodule update --init images/CrunchyData/pg_tileserv
+bash images/start.sh --build --wait timescale
+bash images/compose.sh exec -T timescale \
+    sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+    < data/sql/get_ws_days_by_temp_observations_range.sql
+bash images/start.sh --build
+```
+
+The database update builds the weather lookup index and installs the tile function.
+It expects `temperature_observations_by_year` and `temperature_weather_stations_areas`.
+Use a database copy to verify a restore before pointing Compose at
+the original files.
+
+The map is served at `https://localhost:8443` with the certificates from
+`images/nginx/certs`. The configuration expects `computercat+3.pem` and
+`computercat+3-key.pem` in that directory. The default host binds use loopback.
+For a separate preview set `MOVING_MAP_PROJECT` in the shell, and set distinct
+ports and restored data paths in the environment file, which can be selected
+with `MOVING_MAP_ENV_FILE`.
+
+- `MOVING_MAP_TIMESCALE_DATA` defaults to `images/timescale/data`.
+- `MOVING_MAP_NOMINATIM_DB` and `MOVING_MAP_NOMINATIM_FLATNODE` default to
+  `images/nominatim-db` and `images/nominatim-flatnode`. A completed Nominatim
+  import includes the `import-finished` marker. Replication is enabled by
+  setting `NOMINATIM_REPLICATION_URL`.
+- `MOVING_MAP_DATA` defaults to `data` and must include `config.json` and the MBTiles
+  files referenced there.
+- `MOVING_MAP_TLS_DIR` selects the preview certificates.
+- `MOVING_MAP_HTTPS_PORT`, `MOVING_MAP_TILESERVER_PORT`,
+  `MOVING_MAP_NOMINATIM_PORT`, `MOVING_MAP_PG_TILESERV_PORT`, and
+  `POSTGRES_PORT` override the published ports.
+
+Stop the stack with `bash images/stop.sh` using the same project and environment.
+
+## Data tools
+
+`bash data/scripts/dpsql.sh 'SELECT current_database()'` runs SQL in the selected
+Compose project's Timescale service. The loaders use the same `MOVING_MAP_PROJECT`
+and `MOVING_MAP_ENV_FILE` settings. Export `MOVING_MAP_DATA` when source data is
+outside the checkout. Shapefile imports require `shp2pgsql` and `unzip` on the
+host. Excel imports use the Python dependencies in `requirements.txt` and may
+also take a CSV file as input.
+
+The partitioned and Timescale weather importers target different table schemas.
+The Timescale importer accepts `--resume` to use an existing
+`weather_observations_staging` table. The active weather tile migration is the
+one in the startup commands above. The earlier function is in `data/sql/archive`.
+
+## Backend Setup
+
+### Data sources
+
+#### Taxes
+
+1. [Quarterly Retail Sales Tax Data by County and City](https://catalog.data.gov/dataset/quarterly-retail-sales-tax-data-by-county-and-city)
+1. [ZIP Codes by Area and District codes](https://postalpro.usps.com/ZIP_Locale_Detail)
+1. [2023 TIGER/Line® Shapefiles: ZIP Code Tabulation Areas](https://www.census.gov/cgi-bin/geo/shapefiles/index.php?year=2023&layergroup=ZIP+Code+Tabulation+Areas)
+
+
+### .env
+
+To set up a .env file drop it in the top folder and put the following variables. Define your own values.
+
+```shell
+POSTGRES_PORT=5432
+POSTGRES_DB=us_weather
+POSTGRES_USER=pguser
+POSTGRES_PASSWORD=<mysecretpassword>
+```
+
+### Self-signed SSL certificates
+
+```shell
+sudo apt install mkcert
+mkcert -install
+mkcert computercat localhost computercat.tyemirov.lan $(hostname -I | awk '{print $1}')
+```
+
+The `mkcert install` command will produce /home/tyemirov/.local/share/mkcert/rootCA.pem which needs to be added to the root CA of the browsers which will be accessing the site.
+
+Add `~/.local/share/mkcert/rootCA.pem` certificate to your browser.
+
+For Chromium-based browsers running on Linux:
+
+```shell
+sudo apt-get install libnss3-tools
+certutil -A -n "My Root CA" -t "C,," -i ~/.local/share/mkcert/rootCA.pem -d sql:$HOME/.pki/nssdb
+```
+
+verify the installation
+
+```shell
+certutil -L -d sql:$HOME/.pki/nssdb
+```
+
+```shell
+mkcert computercat localhost computercat.tyemirov.lan $(hostname -I | awk '{print $1}')
+```
+
+This command will produce a certificate to be added to the nginx configuration.
+Move `computercat+3*.pem` certificates to `images/nginx/certs/`: `mv computercat+3* images/nginx/certs/`

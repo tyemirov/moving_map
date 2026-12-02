@@ -1,0 +1,3 @@
+[submodule "pg_tileserv"]
+	path = images/CrunchyData/pg_tileserv
+	url = https://github.com/CrunchyData/pg_tileserv.git
