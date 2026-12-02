@@ -1,7 +1,7 @@
 // Define common paths to avoid repetition
-const vectorServer = "https://computercat:8443/pg_tileserv/";
-const fontServer = "https://computercat:8443/tileserver/";
-const nominatimServer = "https://computercat:8443/nominatim/";
+const vectorServer = new URL("/pg_tileserv/", window.location.origin).href;
+const fontServer = new URL("/tileserver/", window.location.origin).href;
+const nominatimServer = new URL("/nominatim/", window.location.origin).href;
 
 // Source names
 const sourceNames = {
@@ -14,12 +14,12 @@ const sourceNames = {
 const sourceLayers = {
   usCounties: "public.us_counties",
   usCountiesCentroids: "public.us_counties_centroid",
-  weatherStationsDaysByTempRange: "ws_by_temp_layer",
+  weatherStationsDaysByTempRange: "get_ws_days_by_temp_range",
 };
 
 // Function to build tile URLs dynamically
 const buildTileUrl = (sourceName, props) =>
-  `${vectorServer}/${sourceName}/{z}/{x}/{y}.pbf${props}`;
+  `${vectorServer}${sourceName}/{z}/{x}/{y}.pbf${props}`;
 
 // URL configurations
 const vectorUrls = {
@@ -39,7 +39,7 @@ const vectorUrls = {
 
 // Configuration for map and sources
 export const config = {
-  fontServer: `${fontServer}/fonts/{fontstack}/{range}.pbf`,
+  fontServer: `${fontServer}fonts/{fontstack}/{range}.pbf`,
   vectorSources: {
     usCounties: vectorUrls.usCounties,
     usCountiesCentroids: vectorUrls.usCountiesCentroids,
@@ -116,7 +116,7 @@ export const mapConfig = {
         minzoom: 8,
         layout: {
           "text-field": ["get", "county_name"],
-          "text-font": ["Noto Sans Regular"],
+          "text-font": ["NotoSans-Regular"],
           "text-size": 12,
           "symbol-placement": "point",
           "text-anchor": "center",
@@ -149,7 +149,7 @@ export const mapConfig = {
           ],
           "fill-opacity": 0.5,
         },
-      }
+      },
     ],
   },
   center: config.usCenter,

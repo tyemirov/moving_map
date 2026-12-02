@@ -4,6 +4,10 @@
 # Adjust the path to common.sh based on your directory structure
 source "$(dirname "$0")/common.sh"
 
+# override .env file location
+ENV_FILE="../../.postgis-timescale.env"
+check_file_exists "$ENV_FILE"
+
 # Define the path to the CSV file
 CSV_FILE="input_files.csv"
 # Check if the CSV file exists
@@ -25,8 +29,7 @@ tail -n +2 "$CSV_FILE" | while IFS=, read -r zip_file table_name; do
     UNZIP_DIR=$(realpath "../src/$ZIP_BASENAME")
 
     # Define SQL commands
-    DROP_TABLE_SQL="DROP TABLE IF EXISTS $table_name;"
-    CREATE_INDEX_SQL="CREATE INDEX idx_${table_name}_geom ON $table_name USING GIST (geom);"
+    DROP_TABLE_SQL="DROP TABLE IF EXISTS $table_name CASCADE;"
 
     # Step 1: Create a dedicated folder for unzipped files
     mkdir -p "$UNZIP_DIR"
@@ -50,10 +53,9 @@ tail -n +2 "$CSV_FILE" | while IFS=, read -r zip_file table_name; do
     docker run --rm --env-file $ENV_FILE -e HOST_IP=$host_ip -v $UNZIP_DIR:/data $DOCKER_IMAGE \
     sh -c 'PGPASSWORD=$POSTGRES_PASSWORD psql -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -h $HOST_IP < /data/shp2pgsql_output.sql'
 
-    # Step 5: Create GIST INDEX
-    echo "Creating GIST index on table $table_name..."
-    execute_sql "$CREATE_INDEX_SQL"
-    echo "Indexing completed."
+    echo "Analyzing the new table ..."
+    time_cmd execute_sql "VACUUM ANALYZE $table_name;"
+    echo "Table has been amalyzed and vacuumed"
 
     # Step 6: Clean up - delete the unzipped files
     echo "Cleaning up unzipped files..."

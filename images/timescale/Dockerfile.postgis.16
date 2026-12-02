@@ -1,0 +1,19 @@
+FROM node:22-bookworm AS timescale-packages
+
+# The recovered database uses TimescaleDB 2.16.1. Use the original signed
+# repository's package checksums without enabling retired APT repositories.
+WORKDIR /packages
+RUN set -eu; \
+    package_url=https://packagecloud.io/timescale/timescaledb/debian/pool/bullseye/main/t/timescaledb-2-2.16.1-postgresql-16; \
+    curl -fsSL "$package_url/timescaledb-2-loader-postgresql-16_2.16.1~debian11_amd64.deb" -o loader.deb; \
+    curl -fsSL "$package_url/timescaledb-2-2.16.1-postgresql-16_2.16.1~debian11_amd64.deb" -o extension.deb; \
+    printf '%s\n' \
+        '44a60e9423a0986e7600f0a15d9c013f88e93bd6e70282d1c84b8a45c8839771  loader.deb' \
+        'b0c7ee228a4a1e0850e88acd32ee5de104de02fa404587e96e4648acbf63586b  extension.deb' \
+        | sha256sum -c -
+
+FROM postgis/postgis:16-3.4
+RUN --mount=type=bind,from=timescale-packages,source=/packages,target=/packages \
+    dpkg -i /packages/loader.deb /packages/extension.deb
+
+ENV TIMESCALEDB_TELEMETRY=off

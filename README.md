@@ -1,4 +1,46 @@
-t# Moving Map
+# Moving Map
+
+## Run the recovered stack
+
+Initialize the pinned pg_tileserv checkout and configure `.env` using `.env.example`.
+Use the credentials of the restored PostgreSQL and Nominatim databases. The
+recovered Timescale image uses PostgreSQL 16, PostGIS 3.4, and TimescaleDB 2.16.1
+on Linux amd64. Nominatim 4.4 uses PostgreSQL 14.
+
+```sh
+git submodule update --init images/CrunchyData/pg_tileserv
+bash images/start.sh --build timescale
+docker compose -p moving-map --env-file .env -f images/docker-compose.yml exec -T timescale \
+    sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+    < data/sql/get_ws_days_by_temp_observations_range.sql
+bash images/start.sh --build
+```
+
+The database update builds the weather lookup index and installs the tile function.
+It expects `temperature_observations_by_year` and `temperature_weather_stations_areas`.
+Use a database copy to verify a restore before pointing Compose at
+the original files.
+
+The map is served at `https://localhost:8443` with the certificates from
+`images/nginx/certs`. The configuration expects `computercat+3.pem` and
+`computercat+3-key.pem` in that directory. The default host binds use loopback.
+For a separate preview set `MOVING_MAP_PROJECT` in the shell, and set distinct
+ports and restored data paths in the environment file, which can be selected
+with `MOVING_MAP_ENV_FILE`.
+
+- `MOVING_MAP_TIMESCALE_DATA` defaults to `images/timescale/data`.
+- `MOVING_MAP_NOMINATIM_DB` and `MOVING_MAP_NOMINATIM_FLATNODE` default to
+  `images/nominatim-db` and `images/nominatim-flatnode`. A completed Nominatim
+  import includes the `import-finished` marker. Replication is enabled by
+  setting `NOMINATIM_REPLICATION_URL`.
+- `MOVING_MAP_DATA` defaults to `data` and must include `config.json` and the MBTiles
+  files referenced there.
+- `MOVING_MAP_TLS_DIR` selects the preview certificates.
+- `MOVING_MAP_HTTPS_PORT`, `MOVING_MAP_TILESERVER_PORT`,
+  `MOVING_MAP_NOMINATIM_PORT`, `MOVING_MAP_PG_TILESERV_PORT`, and
+  `POSTGRES_PORT` override the published ports.
+
+Stop the stack with `bash images/stop.sh` using the same project and environment.
 
 ## Backend Setup
 
@@ -34,7 +76,7 @@ The `mkcert install` command will produce /home/tyemirov/.local/share/mkcert/roo
 
 Add `~/.local/share/mkcert/rootCA.pem` certificate to your browser.
 
-For Chromium-based browsers running on Linux: 
+For Chromium-based browsers running on Linux:
 
 ```shell
 sudo apt-get install libnss3-tools
@@ -53,4 +95,3 @@ mkcert computercat localhost computercat.tyemirov.lan $(hostname -I | awk '{prin
 
 This command will produce a certificate to be added to the nginx configuration.
 Move `computercat+3*.pem` certificates to `images/nginx/certs/`: `mv computercat+3* images/nginx/certs/`
-

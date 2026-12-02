@@ -38,10 +38,10 @@ filtered_weather AS (
         wo.date,
         sw.us_state,
         sw.county_name
-    FROM weather_observations_pivoted wo
+    FROM weather_observations_denormalized wo
         JOIN stations_by_state sw ON wo.station_id = sw.station_id
-    WHERE wo.tmin between 50 and 260
-        AND wo.tmax between 50 and 260
+    WHERE wo.tmin between 50 and 300
+        AND wo.tmax between 50 and 300
 ),
 filtered_by_year_weather AS (
     -- Restrict observations to dates up to the end of the previous year

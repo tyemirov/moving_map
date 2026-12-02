@@ -10,12 +10,13 @@ MAIN_TABLE="sales_taxes"
 check_folder_exists "$DATA_FOLDER"
 
 # SQL statement to create the main sales_taxes table if it doesn't exist
-CREATE_MAIN_TABLE_SQL="
-CREATE TABLE IF NOT EXISTS sales_taxes (
+RECREATE_MAIN_TABLE_SQL="
+DROP TABLE IF EXISTS $MAIN_TABLE;
+CREATE TABLE $MAIN_TABLE (
     id SERIAL PRIMARY KEY,
-    state VARCHAR(2) NOT NULL,
-    zipcode VARCHAR(5) NOT NULL,
-    tax_region_name VARCHAR(255),
+    state TEXT NOT NULL,
+    zipcode TEXT NOT NULL,
+    tax_region_name TEXT,
     estimated_combined_rate FLOAT,
     state_rate FLOAT,
     estimated_county_rate FLOAT,
@@ -54,31 +55,21 @@ DO UPDATE SET
 ADD_GEOM_SQL="
 UPDATE $MAIN_TABLE mt
 SET geom = uz.geom
-FROM us_zipcode uz
+FROM us_zipcodes uz
 WHERE mt.zipcode = uz.zcta5ce20;
 "
 
 # SQL statements to create indexes
 CREATE_INDEXES_SQL="
-CREATE INDEX IF NOT EXISTS idx_sales_taxes_zipcode ON $MAIN_TABLE(zipcode);
-CREATE INDEX IF NOT EXISTS idx_sales_taxes_tax_region_name ON $MAIN_TABLE(tax_region_name);
-CREATE INDEX IF NOT EXISTS idx_sales_taxes_geom ON $MAIN_TABLE USING GIST (geom);
+CREATE INDEX idx_${MAIN_TABLE}_zipcode ON $MAIN_TABLE(zipcode);
+CREATE INDEX idx_${MAIN_TABLE}_tax_region_name ON $MAIN_TABLE(tax_region_name);
+CREATE INDEX idx_${MAIN_TABLE}_geom ON $MAIN_TABLE USING GIST (geom);
 "
-
-# Step 0: Drop main table
-echo "Creating main table if not exists..."
-execute_sql "DROP TABLE IF EXISTS $MAIN_TABLE"
-echo "Main table '$MAIN_TABLE' is ready."
 
 # Step 1: Create Main Table if it doesn't exist
 echo "Creating main table if not exists..."
-execute_sql "$CREATE_MAIN_TABLE_SQL"
+execute_sql "$RECREATE_MAIN_TABLE_SQL"
 echo "Main table '$MAIN_TABLE' is ready."
-
-# Step 1a: Create Indexes
-echo "Creating indexes..."
-execute_sql "$CREATE_INDEXES_SQL"
-echo "Indexes created successfully."
 
 # Step 2: Process Each .csv File
 for csv_file in "$DATA_FOLDER"/*.csv; do
@@ -123,6 +114,15 @@ echo "All files have been processed successfully."
 echo "Adding geometry to main table..."
 execute_sql "$ADD_GEOM_SQL"
 echo "Geometry added successfully."
+
+# Step 1a: Create Indexes
+echo "Creating indexes..."
+execute_sql "$CREATE_INDEXES_SQL"
+echo "Indexes created successfully."
+
+echo "Analyzing the new table ..."
+time_cmd execute_sql "VACUUM ANALYZE $MAIN_TABLE;"
+echo "Table has been amalyzed and vacuumed"
 
 echo "-------------------------------------------"
 echo "Sales taxes data upload completed."

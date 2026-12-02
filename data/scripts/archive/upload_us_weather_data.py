@@ -235,7 +235,7 @@ def main() -> None:
     table_name = "weather_observations"
     create_weather_observations_table_sql = """
         CREATE TABLE IF NOT EXISTS weather_observations (
-            station_id VARCHAR(20),
+            station_id VARCHAR(11),
             observation_date DATE,
             observation_type VARCHAR(10),
             value FLOAT,

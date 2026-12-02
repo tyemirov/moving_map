@@ -47,6 +47,6 @@ voronoi_4326 AS (
     WHERE NOT ST_IsEmpty(voronoi_clipped_geom)
 ) -- Step 6: Create the Final Voronoi Table
 SELECT station_id,
-    geom INTO us_weather_voronoi
+    geom INTO us_weather_temperature_voronoi
 FROM voronoi_4326;
-CREATE INDEX IF NOT EXISTS idx_us_weather_voronoi_geom ON us_weather_voronoi USING GIST (geom);
+CREATE INDEX IF NOT EXISTS idx_us_weather_voronoi_geom ON us_weather_temperature_voronoi USING GIST (geom);

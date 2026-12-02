@@ -1,5 +1,14 @@
+#!/bin/bash
+
 # Exit immediately if a command exits with a non-zero status
-set -e
+set -euo pipefail
+
+# Define common variables
+ENV_FILE="../../.env"
+DOCKER_IMAGE="postgis:utils"  # You can also define this here if it's common across scripts
+
+# Determine the host machine's IP address
+host_ip=$(hostname -I | awk '{print $1}')
 
 # Function to check if a file exists
 check_file_exists() {
@@ -10,6 +19,10 @@ check_file_exists() {
     fi
 }
 
+# Check if the .env file exists
+check_file_exists "$ENV_FILE"
+
+# Function to check if a folder exists
 check_folder_exists() {
     local folder_path="$1"
     # Check if data folder exists
@@ -17,6 +30,20 @@ check_folder_exists() {
         echo "Error: folder '$folder_path' does not exist."
         exit 1
     fi
+}
+
+# Function to measure execution time of a command
+time_cmd() {
+    START=$(date +%s)
+    echo "Start Time: $(date +"%Y-%m-%d %H:%M:%S")"
+
+    # Run the provided command
+    "$@"
+
+    END=$(date +%s)
+    echo "End Time: $(date +"%Y-%m-%d %H:%M:%S")"
+    DURATION=$((END - START))
+    echo "Duration: $DURATION seconds"
 }
 
 # Function to execute SQL commands
@@ -29,12 +56,3 @@ execute_sql() {
         $DOCKER_IMAGE \
         sh -c 'PGPASSWORD=$POSTGRES_PASSWORD psql -h $host_ip -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -c "$SQL_COMMAND"'
 }
-
-# Define common variables
-ENV_FILE="../../.env"
-DOCKER_IMAGE="postgis:utils"  # You can also define this here if it's common across scripts
-# Determine the host machine's IP address
-host_ip=$(hostname -I | awk '{print $1}')
-
-# Check if the .env file exists
-check_file_exists "$ENV_FILE"

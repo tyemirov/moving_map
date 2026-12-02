@@ -1,115 +1,101 @@
 services:
   tileserver:
-    container_name: tileserver
     build:
-      context: ./tileserverGL  # Adjust this path to where your Dockerfile is located
-      dockerfile: Dockerfile
+      context: ./tileserverGL
+    image: moving-map/tileserver:recovery
     ports:
-      - "8080:8080"
+      - "${MOVING_MAP_BIND_ADDRESS:-127.0.0.1}:${MOVING_MAP_TILESERVER_PORT:-18082}:8080"
     volumes:
-      - ../data:/data  # Map the parent data folder to /data inside the container
       - type: bind
-        source: /etc/localtime
-        target: /etc/localtime
+        source: ${MOVING_MAP_DATA:-../data}
+        target: /data
         read_only: true
-      - type: bind
-        source: /etc/timezone
-        target: /etc/timezone
-        read_only: true
-    command: "--verbose"
+        bind:
+          create_host_path: false
+    command: ["--config", "/data/config.json"]
 
   nominatim:
-    container_name: nominatim
-    shm_size: '4g'
+    shm_size: 4g
     image: mediagis/nominatim:4.4
     ports:
-      - "8081:8080"  # Nominatim running on port 8081
+      - "${MOVING_MAP_BIND_ADDRESS:-127.0.0.1}:${MOVING_MAP_NOMINATIM_PORT:-18083}:8080"
     environment:
-      THREADS: 16
-      IMPORT_US_POSTCODES: true
-      IMPORT_WIKIPEDIA: true
-      IMPORT_TIGER_ADDRESSES: true
-      NOMINATIM_PASSWORD: nominatim
-      PBF_URL: https://download.geofabrik.de/north-america-latest.osm.pbf  # URL for OSM data
-      REPLICATION_URL: https://download.geofabrik.de/north-america-updates/
-      REPLICATION_UPDATE_INTERVAL: "86400"
+      THREADS: ${NOMINATIM_THREADS:-16}
+      IMPORT_US_POSTCODES: "true"
+      IMPORT_WIKIPEDIA: "true"
+      IMPORT_TIGER_ADDRESSES: "true"
+      NOMINATIM_PASSWORD: ${NOMINATIM_PASSWORD:-${POSTGRES_PASSWORD}}
+      PBF_URL: ${NOMINATIM_PBF_URL:-https://download.geofabrik.de/north-america-latest.osm.pbf}
+      REPLICATION_URL: ${NOMINATIM_REPLICATION_URL:-}
     volumes:
       - type: bind
-        source: ./nominatim-db
+        source: ${MOVING_MAP_NOMINATIM_DB:-./nominatim-db}
         target: /var/lib/postgresql/14/main
+        bind:
+          create_host_path: false
       - type: bind
-        source: ./nominatim-flatnode
+        source: ${MOVING_MAP_NOMINATIM_FLATNODE:-./nominatim-flatnode}
         target: /nominatim/flatnode
-      - type: bind
-        source: /etc/localtime
-        target: /etc/localtime
-        read_only: true
-      - type: bind
-        source: /etc/timezone
-        target: /etc/timezone
-        read_only: true
-  
-  # PostGIS Service
-  postgis:
-    container_name: postgis
-    shm_size: '4g'
+        bind:
+          create_host_path: false
+
+  timescale:
+    shm_size: 4g
     build:
-      context: ./postgis/
-      dockerfile: Dockerfile
-    image: postgis:utils
-    env_file: ../.env
-    volumes:
-      - ./pgdata:/var/lib/postgresql/data
-      - ./postgis/postgresql.conf:/var/lib/postgresql/data/postgresql.conf
-      - type: bind
-        source: /etc/localtime
-        target: /etc/localtime
-        read_only: true
-      - type: bind
-        source: /etc/timezone
-        target: /etc/timezone
-        read_only: true
-    ports:
-      - "5432:5432"  # Maps container's port 5432 to host's port 5432
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-  
-  pg_tileserv:
-    container_name: pg_tileserv
-    image: pramsey/pg_tileserv:latest-alpine-3.12
-    build:
-      context: ./pg_tileserv
-      dockerfile: Dockerfile.alpine
-      args:
-        VERSION: latest-alpine-3.12
-    env_file: ../.env
+      context: ./timescale
+      dockerfile: Dockerfile.postgis.16
+    image: moving-map/timescale:pg16-ts2.16.1
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgis/${POSTGRES_DB}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
     volumes:
       - type: bind
-        source: /etc/localtime
-        target: /etc/localtime
-        read_only: true
-      - type: bind
-        source: /etc/timezone
-        target: /etc/timezone
-        read_only: true
+        source: ${MOVING_MAP_TIMESCALE_DATA:-./timescale/data}
+        target: /var/lib/postgresql/data
+        bind:
+          create_host_path: false
+      - ./timescale/postgresql.timescale.conf:/var/lib/postgresql/data/postgresql.conf:ro
+    ports:
+      - "${MOVING_MAP_BIND_ADDRESS:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  pg_tileserv:
+    build:
+      context: ./CrunchyData/pg_tileserv
+      dockerfile: ../../pg_tileserv.Dockerfile
+      args:
+        VERSION: cc7f57f
+    image: moving-map/pg-tileserv:cc7f57f
+    environment:
+      DATABASE_URL: ${MOVING_MAP_DATABASE_URL:-postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@timescale/${POSTGRES_DB}}
+    volumes:
+      - ./pg_tileserv.toml:/config/config.toml:ro
     depends_on:
-      postgis:
+      timescale:
         condition: service_healthy
     ports:
-      - 7800:7800
-    
+      - "${MOVING_MAP_BIND_ADDRESS:-127.0.0.1}:${MOVING_MAP_PG_TILESERV_PORT:-7800}:7800"
+
   nginx:
-    image: nginx:alpine
-    container_name: nginx_server
+    image: nginx:1.27-alpine
     ports:
-      - "8443:443"
+      - "${MOVING_MAP_BIND_ADDRESS:-127.0.0.1}:${MOVING_MAP_HTTPS_PORT:-8443}:443"
     volumes:
-      - ./nginx/certs:/etc/nginx/certs
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf
-      - ../frontend/public:/srv  # Mount static files directory
+      - type: bind
+        source: ${MOVING_MAP_TLS_DIR:-./nginx/certs}
+        target: /etc/nginx/certs
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ../frontend/public:/srv:ro
+    depends_on:
+      - tileserver
+      - pg_tileserv
+      - nominatim
     restart: unless-stopped

@@ -1,5 +1,5 @@
 # Base image
-FROM node:14 as font-conversion
+FROM node:22-bookworm AS font-conversion
 
 # Install fontnik for TTF to PBF conversion
 RUN npm install -g fontnik

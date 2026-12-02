@@ -1,88 +1,72 @@
 #!/bin/bash
 
-# Exit immediately if a command exits with a non-zero status
-set -e
-
-# Load environment variables from the .env file using Docker's --env-file
-ENV_FILE="../../.env"
-if [ ! -f "$ENV_FILE" ]; then
-    echo "Error: .env file not found at $ENV_FILE"
-    exit 1
-fi
+# Source the shared functions and variables
+# Adjust the path to common.sh based on your directory structure
+source "$(dirname "$0")/common.sh"
 
 # Define variables
 DATA_FOLDER=$(realpath "../src")  # Absolute path to data folder
 STATIONS_FILE="$DATA_FOLDER/ghcnd-stations.txt"
-CSV_FILE="$DATA_FOLDER/ghcnd-stations.csv"
-DOCKER_IMAGE="postgis:utils"
 PYTHON_DOCKER_IMAGE="python:3.9-alpine"  # Use the official Python Docker image
 TABLE_NAME=weather_stations
 
-# Determine the host machine's IP address
-host_ip=$(hostname -I | awk '{print $1}')
-
-# Function to execute SQL commands
-execute_sql() {
-    local sql_command="$1"
-    docker run --rm \
-        --env-file "$ENV_FILE" \
-        -e SQL_COMMAND="$sql_command" \
-        -e host_ip=$host_ip \
-        $DOCKER_IMAGE \
-        sh -c 'PGPASSWORD=$POSTGRES_PASSWORD psql -h $host_ip -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -c "$SQL_COMMAND"'
-}
-
 # SQL statements stored as variables
-CREATE_TABLE_SQL="
-CREATE TABLE IF NOT EXISTS $TABLE_NAME (
-    station_id VARCHAR(11) PRIMARY KEY,
+RECREATE_TABLE_SQL=$(cat <<EOF
+DROP TABLE IF EXISTS $TABLE_NAME;
+CREATE TABLE $TABLE_NAME (
+    station_id TEXT PRIMARY KEY,
     latitude FLOAT,
     longitude FLOAT,
     elevation FLOAT,
-    state VARCHAR(2),
-    location_description VARCHAR(100),
+    state TEXT,
+    location_description TEXT,
     distance FLOAT,
-    direction VARCHAR(3),
+    direction TEXT,
     geom GEOMETRY(Point, 4326)
 );
-"
+ALTER TABLE $TABLE_NAME
+ALTER COLUMN station_id TYPE character varying(11) COLLATE "C"
+;
+EOF
+)
 
-CREATE_INDEX_SQL="
-CREATE INDEX IF NOT EXISTS idx_weather_stations_geom ON $TABLE_NAME USING GIST (geom);
-"
+INDEX_NAME="idx_${TABLE_NAME}_geom"
+
+RECREATE_INDEX_SQL=$(cat <<EOF
+DROP INDEX IF EXISTS $INDEX_NAME;
+CREATE INDEX $INDEX_NAME ON $TABLE_NAME USING GIST (geom)
+;
+EOF
+)
 
 UPDATE_GEOM_SQL="
 UPDATE $TABLE_NAME SET geom = ST_SetSRID(ST_MakePoint(longitude, latitude), 4326) WHERE geom IS NULL;
 "
 
-# Check if stations file exists
-if [ ! -f "$STATIONS_FILE" ]; then
-    echo "Error: Stations file '$STATIONS_FILE' does not exist."
-    exit 1
-fi
+check_file_exists "$STATIONS_FILE"
 
 # Step 1: Create Main Table if it doesn't exist
 echo "Creating main table if not exists..."
-execute_sql "$CREATE_TABLE_SQL"
+time_cmd execute_sql "$RECREATE_TABLE_SQL"
 echo "Main table 'weather_stations' is ready."
 
 # Step 1a: Create Index on geom column
 echo "Creating index on geom column..."
-execute_sql "$CREATE_INDEX_SQL"
+time_cmd execute_sql "$RECREATE_INDEX_SQL"
 echo "Index 'idx_weather_stations_geom' is ready."
 
 # Step 2: Run the Python script inside Docker to parse the stations file
 echo "Running Python script inside Docker to parse the stations file..."
-docker run --rm \
+time_cmd docker run --rm \
     -v "$DATA_FOLDER":/data \
     -v "$(pwd)/parse_stations.py":/parse_stations.py \
     $PYTHON_DOCKER_IMAGE \
     sh -c 'python /parse_stations.py /data/ghcnd-stations.txt /data/ghcnd-stations.csv'
-echo "CSV file generated at '$CSV_FILE'."
+echo "CSV file generated at /data/ghcnd-stations.csv"
 
 # Step 3: Load data into the database using COPY
 echo "Loading data into the database..."
-docker run --rm \
+time_cmd docker run --rm \
     --env-file "$ENV_FILE" \
     -e host_ip="$host_ip" \
     -e TABLE_NAME=$TABLE_NAME \
@@ -95,6 +79,10 @@ echo "Data loaded into the database."
 echo "Updating geom column..."
 execute_sql "$UPDATE_GEOM_SQL"
 echo "Geom column updated."
+
+echo "Analyzing the new table ..."
+time_cmd execute_sql "VACUUM ANALYZE $TABLE_NAME;"
+echo "Table has been amalyzed and vacuumed"
 
 echo "All steps completed successfully."
 echo "-------------------------------------------"

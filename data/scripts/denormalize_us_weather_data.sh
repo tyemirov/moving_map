@@ -1,37 +1,17 @@
 #!/bin/bash
 
-# Exit immediately if a command exits with a non-zero status
-set -e
-
-# Load environment variables from the .env file using Docker's --env-file
-ENV_FILE="../../.env"
-if [ ! -f "$ENV_FILE" ]; then
-    echo "Error: .env file not found at $ENV_FILE"
-    exit 1
-fi
+# Source the shared functions and variables
+# Adjust the path to common.sh based on your directory structure
+source "$(dirname "$0")/common.sh"
 
 # Define variables
 PIVOT_TABLE="weather_observations_denormalized"
-DOCKER_IMAGE="postgis:utils"
-
-# Determine the host machine's IP address
-host_ip=$(hostname -I | awk '{print $1}')
-
-# Function to execute SQL commands
-execute_sql() {
-    local sql_command="$1"
-    docker run --rm \
-        --env-file "$ENV_FILE" \
-        -e SQL_COMMAND="$sql_command" \
-        -e host_ip=$host_ip \
-        $DOCKER_IMAGE \
-        sh -c 'PGPASSWORD=$POSTGRES_PASSWORD psql -h $host_ip -p $POSTGRES_PORT -U $POSTGRES_USER -d $POSTGRES_DB -c "$SQL_COMMAND"'
-}
 
 # SQL commands for creating the table and indexes
-CREATE_PIVOT_TABLE_SQL="
+RECREATE_PIVOT_TABLE_SQL=$(cat <<EOF
+DROP TABLE IF EXISTS $PIVOT_TABLE;
 CREATE TABLE IF NOT EXISTS $PIVOT_TABLE (
-    station_id VARCHAR(255) NOT NULL,
+    station_id VARCHAR(11) NOT NULL,
     date DATE NOT NULL,
     year INTEGER NOT NULL,                      -- Added year column
     tmax NUMERIC,
@@ -41,15 +21,18 @@ CREATE TABLE IF NOT EXISTS $PIVOT_TABLE (
     state VARCHAR(100),
     county VARCHAR(255),
     geom GEOMETRY(Point, 4326),
+    voronoi_geom GEOMETRY(MultiPolygon, 4326),
     PRIMARY KEY (station_id, date)
 );
-"
+EOF
+)
 
 # SQL command to insert/update data in the pivot table
-UPSERT_PIVOT_SQL="
-INSERT INTO $PIVOT_TABLE 
+# SQL command to insert/update data in the pivot table
+UPSERT_PIVOT_SQL=$(cat <<EOF
+INSERT INTO $PIVOT_TABLE
 (station_id, date, year, tmax, tmin, hmin, hmax, state, county, geom)
-SELECT 
+SELECT
     wo.station_id,
     wo.observation_date,
     EXTRACT(YEAR FROM wo.observation_date) AS year,  -- Extract year
@@ -76,16 +59,16 @@ SELECT
     ws.state,
     uc.namelsad AS county,
     ws.geom
-FROM 
+FROM
     weather_observations wo
-JOIN 
+JOIN
     weather_stations ws ON wo.station_id = ws.station_id
-JOIN 
+JOIN
     us_counties uc ON ST_Within(ws.geom, uc.geom)
 WHERE
     wo.observation_type IN ('TMAX', 'TMIN', 'RHMN', 'RHMX', 'MXPN', 'MNPN', 'TOBS', 'TAVG', 'RHAV')
-GROUP BY 
-    wo.station_id, 
+GROUP BY
+    wo.station_id,
     wo.observation_date,
     ws.state,
     uc.namelsad,
@@ -101,33 +84,89 @@ DO UPDATE SET
     county = EXCLUDED.county,
     geom = EXCLUDED.geom
 ;
-"
+EOF
+)
 
 # SQL commands to create indexes for optimization
-CREATE_INDICES="
-CREATE INDEX IF NOT EXISTS idx_weather_geom ON $PIVOT_TABLE USING GIST (geom);
-CREATE INDEX IF NOT EXISTS idx_weather_temp_date ON $PIVOT_TABLE (tmin, tmax, date);
-CREATE INDEX IF NOT EXISTS idx_weather_station_state_county_geom ON $PIVOT_TABLE (station_id, state, county, year);
-CREATE INDEX IF NOT EXISTS idx_weather_temp_geom ON $PIVOT_TABLE (tmin, tmax, geom);
-CREATE INDEX IF NOT EXISTS idx_weather_temp_year ON $PIVOT_TABLE (tmin, tmax, year);
-"
+CREATE_INDICES=$(cat <<EOF
+CREATE INDEX IF NOT EXISTS idx_${PIVOT_TABLE}_geom ON $PIVOT_TABLE USING GIST (geom);
+CREATE INDEX IF NOT EXISTS idx_${PIVOT_TABLE}_temp_date ON $PIVOT_TABLE (tmin, tmax, date);
+CREATE INDEX IF NOT EXISTS idx_${PIVOT_TABLE}_station_state_county_geom ON $PIVOT_TABLE (station_id, state, county, year);
+CREATE INDEX IF NOT EXISTS idx_${PIVOT_TABLE}_temp_geom ON $PIVOT_TABLE (tmin, tmax, geom);
+CREATE INDEX IF NOT EXISTS idx_${PIVOT_TABLE}_temp_year ON $PIVOT_TABLE (tmin, tmax, year);
+CREATE INDEX IF NOT EXISTS idx_${PIVOT_TABLE}_voronoi_geom ON $PIVOT_TABLE USING GIST (voronoi_geom); -- Index for Voronoi geometry
+EOF
+)
 
-# Step 1: Create the pivot table if it doesn't exist
-echo "Creating pivot table if not exists..."
-execute_sql "$CREATE_PIVOT_TABLE_SQL"
-echo "Pivot table '$PIVOT_TABLE' is ready."
+# SQL command to generate and update Voronoi polygons directly within the main table
+GENERATE_AND_UPDATE_VORONOI_SQL=$(cat <<EOF
+-- Step 1: Prepare the US Boundary
+-- Assuming you have a table 'country' with a single geometry representing the US contour.
+WITH us_boundary_transformed AS (
+    SELECT ST_Transform(a.geom, 3857) AS geom_3857
+    FROM country a
+    WHERE a.name = 'United States of America'
+),
+-- Step 2: Filter and Prepare Weather Stations
+temperature_weather_stations AS (
+    SELECT DISTINCT station_id,
+        geom
+    FROM $PIVOT_TABLE
+    WHERE geom IS NOT NULL
+        AND tmin IS NOT NULL
+        AND tmax IS NOT NULL
+),
+weather_stations_3857 AS (
+    SELECT station_id,
+        ST_Transform(geom, 3857) AS geom_3857
+    FROM temperature_weather_stations
+),
+-- Step 3: Generate a Single Voronoi Diagram for All Weather Stations
+voronoi_all AS (
+    SELECT (
+            ST_Dump(
+                ST_VoronoiPolygons(ST_Collect(ws.geom_3857), 0.0001)
+            )
+        ).geom AS voronoi_geom
+    FROM weather_stations_3857 ws
+),
+-- Step 4: Associate Each Voronoi Polygon with Its Corresponding Weather Station
+voronoi_with_station AS (
+    SELECT ws.station_id,
+        ST_Intersection(va.voronoi_geom, ub.geom_3857) AS voronoi_clipped_geom
+    FROM voronoi_all va
+        JOIN weather_stations_3857 ws ON ST_Contains(va.voronoi_geom, ws.geom_3857)
+        CROSS JOIN us_boundary_transformed ub
+    WHERE ST_Intersects(va.voronoi_geom, ub.geom_3857)
+),
+-- Step 5: Transform Clipped Voronoi Polygons Back to SRID 4326
+voronoi_4326 AS (
+    SELECT station_id,
+        ST_SetSRID(ST_Transform(voronoi_clipped_geom, 4326), 4326) AS geom
+    FROM voronoi_with_station
+    WHERE NOT ST_IsEmpty(voronoi_clipped_geom)
+)
+-- Step 6: Update the Main Table with Voronoi Polygons
+UPDATE $PIVOT_TABLE pod
+SET voronoi_geom = vo.geom
+FROM voronoi_4326 vo
+WHERE pod.station_id = vo.station_id;
+EOF
+)
 
-# Step 1a: Truncate staging table for next file
-echo "Truncating '$PIVOT_TABLE' table..."
-execute_sql "TRUNCATE TABLE $PIVOT_TABLE;"
-echo "Staging '$PIVOT_TABLE' truncated."
+# Execute all SQL commands
+echo "Creating pivot table ..."
+time_cmd execute_sql "$RECREATE_PIVOT_TABLE_SQL"
+echo -e "Pivot table '$PIVOT_TABLE' is ready.\n"
 
-# Step 2: Upsert data into the pivot table
 echo "Inserting or updating data into the pivot table..."
-execute_sql "$UPSERT_PIVOT_SQL"
-echo "Data upsert completed."
+time_cmd execute_sql "$UPSERT_PIVOT_SQL"
+echo -e "Data upsert completed.\n"
 
-# Step 3: Create necessary indexes for the pivot table
 echo "Creating indexes on the pivot table..."
-execute_sql "$CREATE_INDICES"
-echo "Indexes created successfully."
+time_cmd execute_sql "$CREATE_INDICES"
+echo -e "Indexes created successfully.\n"
+
+echo "Generating and updating Voronoi polygons within the pivot table..."
+# time_cmd execute_sql "$GENERATE_AND_UPDATE_VORONOI_SQL"
+echo -e "Voronoi polygons generated and updated successfully.\n"

@@ -31,44 +31,62 @@ map.on("geolocationError", (e) => {
     console.error("Error obtaining location:", e.error);
 });
 
-// Handle the 'geolocationSuccess' event
 geolocationControl.on("geolocationSuccess", (position) => {
     // Get user location directly from the event
     const userLocation = [position.coords.longitude, position.coords.latitude];
     console.log("User coordinates: ", userLocation);
 
-    // Ensure the map style has loaded before querying for features
-    if (!map.isStyleLoaded()) {
-        console.error("Map style not loaded yet.");
-        return;
-    }
+    // First request: Get the address
+    const addressRequest = `${config.nominatimServer.url}reverse?format=geojson&lat=${userLocation[1]}&lon=${userLocation[0]}&polygon_geojson=0`;
+    console.log("Address request: ", addressRequest);
 
-    // Query the map for features (counties) that intersect with user location
-    const features = map.querySourceFeatures(config.sourceNames.usCounties, {
-        sourceLayer: config.sourceLayers.usCounties,
-    });
+    // Make the first call to Nominatim's reverse geocoding API to get the address
+    fetch(addressRequest)
+        .then(response => response.json())
+        .then(data => {
+            const address = data.features[0].properties.address;
 
-    // Look for the county where the user is located
-    const foundCounty = features.find((feature) =>
-        // The turf variable is provided by the turf script loaded in index.html
-        turf.booleanPointInPolygon(turf.point(userLocation), feature)
-    );
+            if (address && address.county) {
+                console.log("County name from address:", address.county);
 
-    if (foundCounty) {
-        console.log("User is in county:", foundCounty.properties);
+                // Second request: Get the county boundary based on the county name
+                const boundaryRequest = `${config.nominatimServer.url}search?format=geojson&county=${encodeURIComponent(address.county)}&state=${encodeURIComponent(address.state)}&polygon_geojson=1&limit=1`;
+                console.log("Boundary request: ", boundaryRequest);
 
-        // Get the bounding box of the found county
-        const countyBbox = turf.bbox(foundCounty);
+                // Make the second call to Nominatim's API to get the boundary
+                fetch(boundaryRequest)
+                    .then(response => response.json())
+                    .then(boundaryData => {
+                        const countyFeature = boundaryData.features[0]; // Get the first feature (if any)
 
-        // Zoom to the county by fitting the bounding box
-        map.fitBounds(countyBbox, {
-            padding: 20,
-            maxZoom: 12, // Limit zoom level
-            duration: 1000, // Set zoom duration
+                        if (countyFeature) {
+                            const countyGeoJson = countyFeature.geometry; // Get GeoJSON geometry of the county
+
+                            // Get the bounding box of the county
+                            const countyBbox = turf.bbox(countyGeoJson);
+
+                            // Zoom to the county by fitting the bounding box
+                            map.fitBounds(countyBbox, {
+                                padding: 20,
+                                maxZoom: 12, // Limit zoom level
+                                duration: 1000, // Set zoom duration
+                            });
+
+                            console.log("County boundary added to the map.");
+                        } else {
+                            console.log("No boundary found for county:", address.county);
+                        }
+                    })
+                    .catch(error => {
+                        console.error("Error with boundary request:", error);
+                    });
+            } else {
+                console.log("No county found for this location.");
+            }
+        })
+        .catch(error => {
+            console.error("Error with address request:", error);
         });
-    } else {
-        console.log("No county found for this location.");
-    }
 });
 
 // Update zoom level display

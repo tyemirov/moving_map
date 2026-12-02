@@ -1,4 +1,5 @@
 #!/bin/bash
+set -euo pipefail
 
 # Step 1: Download fonts
 mkdir -p /fonts
