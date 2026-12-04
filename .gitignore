@@ -7,6 +7,7 @@ venv/
 error_log.log
 nominatim-*/
 node_modules/
+__pycache__/
 fonts/
 data/src/
 public/dist/

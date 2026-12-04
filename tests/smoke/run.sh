@@ -49,6 +49,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' \
 # Use the loaders' shared psql entry point for all fixture SQL.
 source "$root/data/scripts/common.sh"
 source "$smoke_dir/imports.sh"
+source "$smoke_dir/refresh.sh"
 
 compose build
 compose up -d --no-build --wait --wait-timeout 120 timescale nominatim
@@ -56,6 +57,7 @@ run_psql -f - < "$smoke_dir/fixtures/map.sql"
 run_psql -f - < "$root/data/sql/get_ws_days_by_temp_observations_range.sql"
 run_psql -f - < "$root/data/sql/get_ws_days_by_temp_observations_range.sql"
 check_imports "$smoke_dir/fixtures" "$root/data/scripts"
+check_data_refresh "$root"
 
 run_psql -Atq -c "
     SELECT encode(ST_AsMVT(tiles, 'us_counties'), 'hex')

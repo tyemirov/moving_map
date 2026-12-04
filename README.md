@@ -61,7 +61,56 @@ npm run build --prefix frontend
 bash tests/smoke/run.sh
 ```
 
-## Data tools
+## Refresh map data
+
+The refresh command loads NOAA daily temperatures and station locations,
+Census TIGER/Line boundaries, and Natural Earth countries. It stages each
+source with PostgreSQL `COPY`, rebuilds the map layers, and publishes the
+validated tables in one transaction. By default it loads the weather history
+from 2014 through the newest available NOAA archive. `status` shows the actual
+last observation date, which depends on when stations report.
+
+For the first refresh of a recovered installation, start Timescale with a
+separate empty `MOVING_MAP_TIMESCALE_DATA` directory and review the results
+before selecting the new database for the map. Python 3.11+, Docker, curl,
+gzip, and awk are required. The refresh uses GDAL in a temporary container.
+
+```sh
+bash images/start.sh --build --wait timescale
+python3 data/refresh.py run
+python3 data/refresh.py status
+python3 data/refresh.py postal
+python3 data/refresh.py tiles --output data/src/tile-release
+```
+
+Point `MOVING_MAP_DATA` at the completed tile release when starting the map.
+Use a new output directory for another tile release. The database records
+source URLs and checksums in `public.map_refresh_status.sources`. The tile
+release records its sources in `sources.json`. The PostalPro loader reports
+the workbook URL and row count.
+
+Pass `--cache` to share downloaded files between checkouts. Use
+`--offline --through-year YEAR --tiger-year YEAR` to replay a captured map
+release. The tile command requires `--tiger-year YEAR` for offline use, and
+the postal command requires the recorded `--url`.
+
+### Geocoding and sales tax
+
+Nominatim reads OpenStreetMap extracts and applies Geofabrik replication
+independently of the PostgreSQL map tables. For a fresh North America import,
+choose new empty database and flatnode directories and set
+`NOMINATIM_REPLICATION_URL=https://download.geofabrik.de/north-america-updates/`
+before starting the Nominatim service. Once it is ready, compare its data
+date with the feed using `python3 data/refresh.py geocoder-status`. A fresh
+import is required when the feed has retired updates needed by an older
+database. [Nominatim update documentation](https://nominatim.org/release-docs/4.4/admin/Update/)
+
+The sales tax loader takes ZIP-level CSVs from Avalara in
+`$MOVING_MAP_DATA/src/TAXRATES_ZIP5`. Use a current provider export and run
+`bash data/scripts/upload_sales_taxes.sh` after loading ZIP boundary data.
+[Avalara rate tables](https://www.avalara.com/us/en/taxrates/download-tax-tables.html)
+
+## Legacy data tools
 
 `bash data/scripts/dpsql.sh 'SELECT current_database()'` runs SQL in the selected
 Compose project's Timescale service. The loaders use the same `MOVING_MAP_PROJECT`
