@@ -43,7 +43,7 @@ with `MOVING_MAP_ENV_FILE`.
   `MOVING_MAP_NOMINATIM_PORT`, `MOVING_MAP_PG_TILESERV_PORT`, and
   `POSTGRES_PORT` override the published ports.
 
-Stop the stack with `bash images/stop.sh` using the same project and environment.
+Stop the stack with `bash images/stop.sh` using the same `MOVING_MAP_PROJECT`.
 
 ## Regression tests
 

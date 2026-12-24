@@ -10,12 +10,46 @@ Format: `- [ ] [B042] (P1) {I007} Title`
 
 ## Improvements
 
-- [ ] [I001] (P0) Add root make targets and a unit suite
+- [ ] [I009] (P0) Make Moving Map compliant with MPR Lab governance
+  Goal:
+  Complete every change that Moving Map needs to meet the MPR Lab standards in one run.
+
+  Requirements:
+  - Treat this issue as the entry point. The listed issues define the scope and validation of each phase, and `docs/governance-gaps.md` gives the evidence.
+  - Before the first phase, confirm that the governance files are committed, the Governor skill is available, and `uv` supports `uv run --script`.
+  - Work in the primary checkout after `P002`, or in a worktree that the user explicitly selects for the run.
+  - Run the phases in this order:
+    1. `I001`: Make targets and a unit suite.
+    2. `I002`: Unit tests only in GitHub Actions.
+    3. `I003`: Removal of obsolete code.
+    4. `I004`: ORM in place of application-authored SQL.
+    5. `I005`: Container startup and versions.
+    6. `I006`: Python types and logging.
+    7. `I007`: Frontend behavior and code.
+    8. `I008`: README.
+    9. `F001`: Release and deployment through FWD.
+  - Use one branch and one pull request for each phase. Stack each pull request on the previous one.
+  - Pass the validation of each phase and close its issue before the next phase starts.
+  - Resume an interrupted run at the first open phase.
+  - If a phase is blocked, record the exact blocker, continue with the phases that do not depend on it, and keep this issue open.
+  - `F001` needs an installed `fwd`. Complete the other phases while it is missing.
+  - Use focused tests only. Do not run `make ci`, the complete integration suite, a release, a publication, or a deployment.
+
+  Deliverables:
+  - One reviewed pull request for each phase.
+  - A final audit that compares the source with every item in `docs/governance-gaps.md`.
+
+  Validation:
+  - Every issue in the phase list is closed with its own validation evidence.
+  - The Governor check and `git diff --check` pass.
+  - The final audit finds no open gap. A clean Governor check alone does not satisfy this item.
+
+- [x] [I001] (P0) Add root make targets and a unit suite
   Goal:
   Give the repository the standard commands and a fast unit suite.
 
   Requirements:
-  - Complete T1 to T3 in `docs/governance-gaps.md`.
+  - Complete T1 to T3 in `docs/governance-gaps.md`. `F001` adds `make deploy`.
   - Run the unit suite without secrets, containers, or live services.
 
   Validation:
@@ -293,6 +327,9 @@ Format: `- [ ] [B042] (P1) {I007} Title`
 
   Requirements:
   - Complete R1 to R4 in `docs/governance-gaps.md`.
+  - Add `make deploy` and delegate it to `fwd deploy --app-root`.
+  - Deploy the tile servers, TimescaleDB, and Nominatim on the `computercat` group, and the static frontend on GitHub Pages. Serve them at `movingmap-api.tyemirov.net` and `movingmap.tyemirov.net`, respectively.
+  - Confirm that FWD can declare the loop devices and the `SYS_ADMIN` capability that the Btrfs geocoder image needs. If it cannot, select another storage layout.
   - Use calendar versioning.
   - Keep production activation outside this issue.
 
@@ -302,12 +339,14 @@ Format: `- [ ] [B042] (P1) {I007} Title`
 
 ## Planning
 
-- [ ] [P001] (P1) Decide the production hosting scope
+- [x] [P001] (P1) Decide the production service hostname
   Goal:
-  Decide whether the tile servers, TimescaleDB, and Nominatim get a production host.
+  Select the production service hostname for the tile servers, TimescaleDB, and Nominatim.
 
   Requirements:
-  - Record the selected host and hostnames, or record that production hosts only the static frontend.
+  - Decided December 24, 2026: production includes the tile servers, TimescaleDB, and Nominatim with the static frontend.
+  - Decided December 24, 2026: these services run on the `computercat` group, which already holds the data. The geocoder image uses 148 GB and the map database uses 8 GB.
+  - Decided December 24, 2026: the service hostname is `movingmap-api.tyemirov.net`. GitHub Pages keeps `movingmap.tyemirov.net`.
 
   Validation:
   - The decision identifies every delivery target that `F001` declares.

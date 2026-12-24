@@ -6,7 +6,7 @@ Standard: MPR Lab Governor from `MarcoPoloResearchLab/Smith` at `f427167`.
 
 The audit was read-only. No application command, test, or container was run.
 
-The evidence describes the repository at the audit date. `.mprlab/ISSUES.md` tracks the current status of the work.
+The evidence describes the repository at the audit date. `.mprlab/ISSUES.md` tracks the current status of the work. Issue `I009` runs all of it in order.
 
 "Governor check" marks findings from the normalizer's dry run. Every other finding comes from reading the source against the policy.
 
@@ -15,7 +15,7 @@ The evidence describes the repository at the audit date. `.mprlab/ISSUES.md` tra
 | ID | Decision | Recommendation |
 | --- | --- | --- |
 | D1 | **Decided December 24, 2026: comply, use an ORM.** The core policy bans all application-authored SQL, and a repository section cannot relax it. 33 tracked files contain SQL, including the refresh pipeline and the weather tile function. | Section 4 follows this decision. The policy in Smith stays unchanged. |
-| D2 | Production delivery needs a host for the tile servers, TimescaleDB, and Nominatim. The live site has no backend today. | Decide whether production is in scope now. `make deploy` and the manifest are mandatory either way, but the declared targets depend on this. |
+| D2 | **Decided December 24, 2026: production includes the tile servers, TimescaleDB, and Nominatim, hosted on `computercat`.** The live site has no backend today. | The service hostname is `movingmap-api.tyemirov.net`. |
 | D3 | The primary checkout is detached at `51cd679` with uncommitted work. `master` is checked out in `.worktrees/master`. Governor allows work only in the primary checkout. 15 modified or untracked files there have contents that exist in no commit or stash. | Review and preserve those files, then check out `master` in the primary checkout and remove the worktree. |
 
 ## 1. Governance scaffold
@@ -133,7 +133,7 @@ Tracked as `I008` (W1 and W2). W3 is complete.
 
 ## Suggested order
 
-1. Settle D2 (`P001`) and D3 (`P002`). D1 is decided.
+1. Settle D3 (`P002`). D1 and D2 are decided.
 2. Land the scaffold (section 1).
 3. Land the Makefile, unit tests, and unit-test workflow, then move the smoke suite (T1 to T6).
 4. Delete obsolete code (section 3). This shrinks the data-layer work.

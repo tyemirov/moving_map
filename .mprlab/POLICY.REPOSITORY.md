@@ -9,6 +9,9 @@
 ## Repository CI Requirements
 
 - The complete integration suite is `tests/smoke/run.sh`. It builds the containers, imports fixtures, and checks the map in Chromium.
-- The repository has no `make` targets yet. Issue `I001` adds them.
+- `make test` runs the full unit suite with pytest and the Node.js test runner. It needs Python 3.11 or later and Node.js 22. Its first run installs pytest in `.venv`.
+- Run part of the unit suite with `make test-python PYTEST_ARGS='-k <test name>'` or `make test-frontend`.
+- `make test-integration` runs the complete integration suite, and `make ci` runs both suites.
+- `make deploy` does not exist yet. Issue `F001` adds it.
 - `.github/workflows/ci.yml` still runs the complete integration suite for pushes and pull requests to `master`. This is a known governance defect. Issue `I002` corrects it.
 - For changes confined to governance files, run the Governor check and `git diff --check`, and review the changed prose.

@@ -1,0 +1,66 @@
+"""Local start and stop commands reach Docker Compose with the expected arguments."""
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPOSITORY = Path(__file__).resolve().parents[3]
+
+
+@pytest.fixture
+def checkout(tmp_path):
+    """Copy the local commands into a checkout that has no environment file."""
+    root = tmp_path / "checkout"
+    (root / "images").mkdir(parents=True)
+    shutil.copy(REPOSITORY / "Makefile", root)
+    for script in ("compose.sh", "start.sh", "stop.sh"):
+        shutil.copy(REPOSITORY / "images" / script, root / "images")
+    return root
+
+
+@pytest.fixture
+def run_make(checkout, tmp_path):
+    """Run a Make target with recorded stand-ins for docker and git."""
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    calls = tmp_path / "docker-calls"
+    docker = programs / "docker"
+    docker.write_text(f'#!/bin/sh\necho "$PWD|$*" >> "{calls}"\nexit "${{DOCKER_STATUS:-0}}"\n')
+    git = programs / "git"
+    git.write_text("#!/bin/sh\nexit 0\n")
+    for program in (docker, git):
+        program.chmod(0o755)
+
+    def run(target, docker_status=0):
+        inherited = {name: value for name, value in os.environ.items() if not name.startswith("MOVING_MAP_")}
+        result = subprocess.run(
+            ["make", target], cwd=checkout, capture_output=True, text=True,
+            env={**inherited, "PATH": f"{programs}:{os.environ['PATH']}", "MOVING_MAP_PROJECT": "map-test",
+                 "DOCKER_STATUS": str(docker_status)},
+        )
+        return result.returncode, calls.read_text().splitlines()
+
+    return run
+
+
+def test_down_stops_only_the_project_without_an_environment_file(run_make):
+    status, calls = run_make("down")
+    assert status == 0
+    assert calls == ["/|compose --project-name map-test stop"]
+
+
+def test_up_builds_and_waits_for_the_services(run_make):
+    status, calls = run_make("up")
+    assert status == 0
+    assert len(calls) == 1
+    assert "--project-name map-test" in calls[0]
+    assert calls[0].endswith("up -d --build --wait")
+
+
+@pytest.mark.parametrize("target", ["up", "down"])
+def test_a_docker_failure_fails_the_command(run_make, target):
+    status, _ = run_make(target, docker_status=1)
+    assert status != 0
