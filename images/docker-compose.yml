@@ -45,6 +45,8 @@ services:
       context: ./timescale
       dockerfile: Dockerfile.postgis.16
     image: moving-map/timescale:pg16-ts2.16.1
+    user: ${MOVING_MAP_TIMESCALE_USER:-}
+    stop_grace_period: 1m
     command: ["postgres", "-c", "config_file=/etc/postgresql/moving-map.conf"]
     environment:
       POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}

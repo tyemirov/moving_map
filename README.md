@@ -29,6 +29,8 @@ ports and restored data paths in the environment file, which can be selected
 with `MOVING_MAP_ENV_FILE`.
 
 - `MOVING_MAP_TIMESCALE_DATA` defaults to `images/timescale/data`.
+  Set `MOVING_MAP_TIMESCALE_USER` to the `uid:gid` that owns that directory to run
+  PostgreSQL as that user. Otherwise the image changes the owner to its own user.
 - `MOVING_MAP_NOMINATIM_DB` and `MOVING_MAP_NOMINATIM_FLATNODE` default to
   `images/nominatim-db` and `images/nominatim-flatnode`. A completed Nominatim
   import includes the `import-finished` marker. Replication is enabled by
