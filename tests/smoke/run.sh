@@ -24,6 +24,7 @@ for test_name in "${selected_tests[@]}"; do
             ;;
     esac
 done
+printf 'Integration tests: %s\n' "${selected_tests[*]}"
 
 if is_selected map; then
     git -C "$root" submodule update --init images/CrunchyData/pg_tileserv

@@ -24,6 +24,8 @@ $(UNIT_ENVIRONMENT)/.installed: $(UNIT_REQUIREMENTS)
 test-integration:
 	bash tests/smoke/run.sh $(TESTS)
 
+# Full CI always runs the complete suite, whatever TESTS contains.
+ci: override TESTS :=
 ci: test test-integration
 
 up:

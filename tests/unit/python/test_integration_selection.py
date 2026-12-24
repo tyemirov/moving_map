@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-SUITE = Path(__file__).resolve().parents[3] / "tests" / "smoke" / "run.sh"
+REPOSITORY = Path(__file__).resolve().parents[3]
+SUITE = REPOSITORY / "tests" / "smoke" / "run.sh"
 PROGRAMS = ("docker", "git", "npm", "npx", "node")
 
 
@@ -22,6 +23,7 @@ def run_suite(tmp_path):
         program.write_text(
             f'#!/bin/sh\necho "{name} $*" >> "{calls}"\n'
             'case " $* " in *" ${FAILING_COMMAND:-none} "*) exit 1;; esac\n'
+            f'case " $* " in *" -f - "*) cat >> "{tmp_path / "loaded.sql"}";; esac\n'
         )
         program.chmod(0o755)
 
@@ -34,6 +36,25 @@ def run_suite(tmp_path):
         return result, calls.read_text().splitlines()
 
     return run
+
+
+def test_the_complete_suite_runs_without_a_name(run_suite):
+    result, _ = run_suite(failing_command="compose")
+    assert "Integration tests: imports refresh map\n" in result.stdout
+
+
+@pytest.mark.parametrize("arguments", [[], ["TESTS=refresh"]])
+def test_full_ci_ignores_a_selection(monkeypatch, arguments):
+    monkeypatch.setenv("TESTS", "refresh")
+    planned = subprocess.run(
+        ["make", "--dry-run", "ci", *arguments], cwd=REPOSITORY, capture_output=True, text=True, check=True,
+    ).stdout
+    assert [line.split() for line in planned.splitlines() if "run.sh" in line] == [["bash", "tests/smoke/run.sh"]]
+
+
+def test_the_import_test_loads_the_map_fixture(run_suite, tmp_path):
+    run_suite("imports")
+    assert "CREATE TABLE us_zipcodes" in (tmp_path / "loaded.sql").read_text()
 
 
 def service_calls(calls, operation):
