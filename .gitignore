@@ -4,6 +4,7 @@
 .DS_Store
 pgdata/
 venv/
+/.venv/
 error_log.log
 nominatim-*/
 node_modules/

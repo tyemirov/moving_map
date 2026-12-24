@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as directory:
                 f"US000000002,{date},TAVG,100,,,S,\n"
                 f"CA000000001,{date},TMAX,220,,,S,\n"
             )
-        refresh.load_year(archive, year, sys.argv[3])
+        refresh.load_year(refresh.SYSTEM_RUNTIME, archive, year, sys.argv[3])
 PY
     run_psql -d "$database" -v "stage=$stage" -f - < "$root/data/sql/refresh_layers.sql"
     run_psql -d "$database" -1 -v "stage=$stage" -v tiger_year=2026 -v 'receipt={}' -f - \

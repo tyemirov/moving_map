@@ -16,7 +16,9 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from collections.abc import Callable
 from contextlib import closing
+from dataclasses import dataclass
 from urllib.parse import urljoin, urlparse
 
 from scripts.parse_stations import parse_stations_file
@@ -54,34 +56,46 @@ TILESETS = (
 )
 
 
-def psql(*args, **kwargs):
-    return subprocess.run([*PSQL, *args], check=True, **kwargs)
+@dataclass(frozen=True)
+class Runtime:
+    """The process and clock access that the refresh commands need."""
+
+    run: Callable[..., subprocess.CompletedProcess]
+    spawn: Callable[..., subprocess.Popen]
+    today: Callable[[], dt.date]
 
 
-def curl(*args, **kwargs):
-    return subprocess.run(
+SYSTEM_RUNTIME = Runtime(run=subprocess.run, spawn=subprocess.Popen, today=dt.date.today)
+
+
+def psql(runtime, *args, **kwargs):
+    return runtime.run([*PSQL, *args], check=True, **kwargs)
+
+
+def curl(runtime, *args, **kwargs):
+    return runtime.run(
         ["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3",
          "--connect-timeout", "15", "--speed-limit", "4096", "--speed-time", "40", *args],
         check=True, **kwargs,
     )
 
 
-def latest_year(url, pattern):
-    listing = curl(url, capture_output=True, text=True).stdout
-    years = [int(year) for year in re.findall(pattern, listing) if int(year) <= dt.date.today().year]
+def latest_year(runtime, url, pattern):
+    listing = curl(runtime, url, capture_output=True, text=True).stdout
+    years = [int(year) for year in re.findall(pattern, listing) if int(year) <= runtime.today().year]
     if not years:
         raise ValueError(f"No releases found at {url}")
     return max(years)
 
 
-def fetch(url, cache, offline):
+def fetch(runtime, url, cache, offline):
     path = cache / url.rsplit("/", 1)[-1]
     if not offline:
         partial = path.with_suffix(path.suffix + ".partial")
         partial.unlink(missing_ok=True)
         try:
             conditional = ["--time-cond", str(path)] if path.is_file() else []
-            curl(*conditional, "--remote-time", "--output", str(partial), url)
+            curl(runtime, *conditional, "--remote-time", "--output", str(partial), url)
             if partial.is_file():
                 partial.replace(path)
         finally:
@@ -98,7 +112,7 @@ def fetch(url, cache, offline):
     }
 
 
-def load_shape(path, table, stage):
+def load_shape(runtime, path, table, stage):
     print(f"Loading {path.name} into {table}", flush=True)
     command = [
         "docker", "run", "--rm", "--network", "none",
@@ -109,9 +123,9 @@ def load_shape(path, table, stage):
         "-lco", f"SCHEMA={stage}", "-lco", "CREATE_SCHEMA=OFF", "-lco", "DROP_TABLE=OFF",
         "-lco", "GEOMETRY_NAME=geom", "-lco", "FID=gid", "--config", "PG_USE_COPY", "YES",
     ]
-    with subprocess.Popen(command, stdout=subprocess.PIPE) as loader:
+    with runtime.spawn(command, stdout=subprocess.PIPE) as loader:
         try:
-            psql("-f", "-", stdin=loader.stdout)
+            psql(runtime, "-f", "-", stdin=loader.stdout)
         finally:
             loader.stdout.close()
         if loader.wait():
@@ -122,13 +136,13 @@ def tiger_url(year, code, region="us"):
     return f"{TIGER}/TIGER{year}/{code}/tl_{year}_{region}_{code.lower()}.zip"
 
 
-def load_year(path, year, stage):
+def load_year(runtime, path, year, stage):
     print(f"Loading daily temperatures for {year}", flush=True)
-    with tempfile.TemporaryFile() as filtered, subprocess.Popen(
+    with tempfile.TemporaryFile() as filtered, runtime.spawn(
         ["gzip", "-dc", "--", str(path)], stdout=subprocess.PIPE
     ) as archive:
         try:
-            subprocess.run(
+            runtime.run(
                 ["awk", "-F,", '-v', f"year={year}", """
                     $1 ~ /^US/ && $3 ~ /^(TMIN|TMAX|TOBS|TAVG)$/ && $6 == "" && $4 != -9999 {
                         if (NF != 8 || length($1) != 11 || length($2) != 8 ||
@@ -143,9 +157,9 @@ def load_year(path, year, stage):
         if archive.wait():
             raise subprocess.CalledProcessError(archive.returncode, archive.args)
         filtered.seek(0)
-        psql("-c", f"\\copy {stage}.daily_readings FROM STDIN WITH (FORMAT csv)", stdin=filtered)
+        psql(runtime, "-c", f"\\copy {stage}.daily_readings FROM STDIN WITH (FORMAT csv)", stdin=filtered)
 
-    psql("-1", "-c", f"""
+    psql(runtime, "-1", "-c", f"""
         DO $$ BEGIN
             IF NOT EXISTS (SELECT FROM {stage}.daily_readings) THEN
                 RAISE EXCEPTION 'No quality-checked U.S. temperature readings in {year}';
@@ -158,7 +172,7 @@ def load_year(path, year, stage):
     """)
 
 
-def refresh(args):
+def refresh(runtime, args):
     cache = args.cache.resolve()
     cache.mkdir(parents=True, exist_ok=True)
     with (cache / ".refresh.lock").open("w") as lock:
@@ -166,15 +180,15 @@ def refresh(args):
         receipts = {}
 
         def source(url):
-            path, receipt = fetch(url, cache, args.offline)
+            path, receipt = fetch(runtime, url, cache, args.offline)
             receipts[path.name] = receipt
             return path
 
-        last_year = args.through_year or latest_year(f"{NOAA}/by_year/", r'href="(\d{4})\.csv\.gz"')
-        tiger_year = args.tiger_year or latest_year(f"{TIGER}/", r'href="TIGER(\d{4})/"')
-        if not 1763 <= args.from_year <= last_year <= dt.date.today().year:
+        last_year = args.through_year or latest_year(runtime, f"{NOAA}/by_year/", r'href="(\d{4})\.csv\.gz"')
+        tiger_year = args.tiger_year or latest_year(runtime, f"{TIGER}/", r'href="TIGER(\d{4})/"')
+        if not 1763 <= args.from_year <= last_year <= runtime.today().year:
             raise ValueError("Weather years must be an ascending range from 1763 to the current year")
-        if not 2007 <= tiger_year <= dt.date.today().year:
+        if not 2007 <= tiger_year <= runtime.today().year:
             raise ValueError("TIGER year is outside the supported release years")
 
         stations = source(f"{NOAA}/ghcnd-stations.txt")
@@ -188,39 +202,39 @@ def refresh(args):
 
         # A private staging schema keeps incomplete loads out of public tile endpoints.
         stage = f"map_import_{uuid.uuid4().hex}"
-        psql("-c", f"CREATE SCHEMA {stage}")
+        psql(runtime, "-c", f"CREATE SCHEMA {stage}")
         try:
-            psql("-v", f"stage={stage}", "-f", "-",
+            psql(runtime, "-v", f"stage={stage}", "-f", "-",
                  input=(DATA / "sql/refresh_stage.sql").read_bytes())
             for path, table in shapes:
-                load_shape(path, table, stage)
+                load_shape(runtime, path, table, stage)
 
             with tempfile.TemporaryDirectory() as temp_dir:
                 station_csv = Path(temp_dir) / "stations.csv"
                 parse_stations_file(stations, station_csv)
                 with station_csv.open("rb") as rows:
-                    psql("-c", f"""\\copy {stage}.weather_stations
+                    psql(runtime, "-c", f"""\\copy {stage}.weather_stations
                         (station_id, latitude, longitude, elevation, state, location_description, distance, direction)
                         FROM STDIN WITH (FORMAT csv)""".replace("\n", " "), stdin=rows)
             for year, path in weather.items():
-                load_year(path, year, stage)
+                load_year(runtime, path, year, stage)
 
-            psql("-v", f"stage={stage}", "-f", "-",
+            psql(runtime, "-v", f"stage={stage}", "-f", "-",
                  input=(DATA / "sql/refresh_layers.sql").read_bytes())
             publish = (DATA / "sql/refresh_publish.sql").read_bytes()
             migration = (DATA / "sql/get_ws_days_by_temp_observations_range.sql").read_bytes()
-            psql("-1", "-v", f"stage={stage}", "-v", f"tiger_year={tiger_year}",
+            psql(runtime, "-1", "-v", f"stage={stage}", "-v", f"tiger_year={tiger_year}",
                  "-v", f"receipt={json.dumps(receipts, sort_keys=True)}", "-f", "-",
                  input=publish + b"\n" + migration)
         finally:
-            psql("-c", f"DROP SCHEMA {stage} CASCADE")
-    show_status()
+            psql(runtime, "-c", f"DROP SCHEMA {stage} CASCADE")
+    show_status(runtime)
 
 
-def build_tile(path, bundle, name, layer, zoom):
+def build_tile(runtime, path, bundle, name, layer, zoom):
     filename = f"{name}.mbtiles"
     print(f"Building {filename} from {path.name}", flush=True)
-    subprocess.run([
+    runtime.run([
         "docker", "run", "--rm", "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}",
         "--mount", f"type=bind,source={path.parent},target=/inputs,readonly",
         "--mount", f"type=bind,source={bundle},target=/output",
@@ -245,12 +259,12 @@ def publish_tiles(bundle, output, sources):
     print(f"Published {len(sources)} tile archives in {output}")
 
 
-def build_tiles(args):
+def build_tiles(runtime, args):
     cache = args.cache.resolve()
     output = args.output.resolve()
     if output.exists() and (not output.is_dir() or any(output.iterdir())):
         raise ValueError(f"Choose a new directory for the tile release: {output}")
-    tiger_year = args.tiger_year or latest_year(f"{TIGER}/", r'href="TIGER(\d{4})/"')
+    tiger_year = args.tiger_year or latest_year(runtime, f"{TIGER}/", r'href="TIGER(\d{4})/"')
     cache.mkdir(parents=True, exist_ok=True)
     output.parent.mkdir(parents=True, exist_ok=True)
     with (cache / ".refresh.lock").open("w") as lock, tempfile.TemporaryDirectory(dir=output.parent) as tmp:
@@ -260,18 +274,18 @@ def build_tiles(args):
         sources = {}
         for name, category, layer, zoom in TILESETS:
             url = tiger_url(tiger_year, category) if category else EARTH
-            path, receipt = fetch(url, cache, args.offline)
+            path, receipt = fetch(runtime, url, cache, args.offline)
             sources[name] = receipt
-            build_tile(path, bundle, name, layer, zoom)
+            build_tile(runtime, path, bundle, name, layer, zoom)
         publish_tiles(bundle, output, sources)
 
 
-def load_postal(args):
+def load_postal(runtime, args):
     cache = args.cache.resolve()
     cache.mkdir(parents=True, exist_ok=True)
     url = args.url
     if not url:
-        listing = curl(POSTALPRO, capture_output=True, text=True).stdout
+        listing = curl(runtime, POSTALPRO, capture_output=True, text=True).stdout
         match = re.search(r'href="([^"]+/zip_locale_detail\.xlsx)"', listing, re.I)
         if not match:
             raise ValueError(f"No ZIP Locale workbook linked from {POSTALPRO}")
@@ -280,8 +294,8 @@ def load_postal(args):
         raise ValueError("Use the official HTTPS PostalPro workbook URL")
     with (cache / ".refresh.lock").open("w") as lock, tempfile.TemporaryDirectory() as temp_dir:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        path, receipt = fetch(url, cache, args.offline)
-        result = subprocess.run([
+        path, receipt = fetch(runtime, url, cache, args.offline)
+        result = runtime.run([
             "docker", "run", "--rm", "--network", "none",
             "--mount", f"type=bind,source={cache},target=/inputs,readonly",
             GDAL, "ogr2ogr", "-f", "CSV", "/vsistdout/", f"/inputs/{path.name}", "ZIP_Locale",
@@ -308,25 +322,25 @@ def load_postal(args):
                     raise ValueError(f"Invalid delivery ZIP on workbook row {count + 2}")
                 writer.writerow(row.get(column, "") for column in columns)
                 count += 1
-        subprocess.run(["bash", str(DATA / "scripts/upload_us_zip_codes_data.sh"), str(parsed)], check=True)
+        runtime.run(["bash", str(DATA / "scripts/upload_us_zip_codes_data.sh"), str(parsed)], check=True)
     print(json.dumps({**receipt, "zip_locale_rows": count}, indent=2))
 
 
-def show_status():
-    psql("-c", """SELECT refreshed_at, tiger_year, temperature_rows, observation_start,
+def show_status(runtime):
+    psql(runtime, "-c", """SELECT refreshed_at, tiger_year, temperature_rows, observation_start,
                          observation_end, counties, weather_areas
                   FROM public.map_refresh_status""")
 
 
-def geocoder_status(replication_url):
-    response = subprocess.run(
+def geocoder_status(runtime, replication_url):
+    response = runtime.run(
         [*COMPOSE, "exec", "-T", "nominatim", "curl", "-fsS",
          "http://127.0.0.1:8080/status?format=json"], check=True, capture_output=True, text=True,
     )
     status = json.loads(response.stdout)
     if status.get("status") != 0:
         raise ValueError(f"Nominatim reported {status.get('message', 'an error')}")
-    source = curl(replication_url.rstrip("/") + "/state.txt", capture_output=True, text=True).stdout
+    source = curl(runtime, replication_url.rstrip("/") + "/state.txt", capture_output=True, text=True).stdout
     upstream = next((line.partition("=")[2].replace("\\:", ":")
                      for line in source.splitlines() if line.startswith("timestamp=")), None)
     if upstream is None:
@@ -334,7 +348,7 @@ def geocoder_status(replication_url):
     print(json.dumps({"geocoder_data_updated": status["data_updated"], "upstream_through": upstream}, indent=2))
 
 
-def main():
+def main(runtime, arguments):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     load = commands.add_parser("run", help="fetch, load, validate and publish map data")
@@ -355,31 +369,31 @@ def main():
     commands.add_parser("status", help="report the active data's coverage")
     geocoder = commands.add_parser("geocoder-status", help="compare the geocoder with its OSM feed")
     geocoder.add_argument("--replication-url", default=OSM_REPLICATION)
-    args = parser.parse_args()
+    args = parser.parse_args(arguments)
     if args.command == "status":
-        show_status()
+        show_status(runtime)
         return
     if args.command == "geocoder-status":
-        geocoder_status(args.replication_url)
+        geocoder_status(runtime, args.replication_url)
         return
     if args.command == "tiles":
         if args.offline and args.tiger_year is None:
             parser.error("tiles --offline requires --tiger-year")
-        build_tiles(args)
+        build_tiles(runtime, args)
         return
     if args.command == "postal":
         if args.offline and not args.url:
             parser.error("postal --offline requires --url")
-        load_postal(args)
+        load_postal(runtime, args)
         return
     if args.offline and (args.through_year is None or args.tiger_year is None):
         parser.error("--offline requires --through-year and --tiger-year")
-    refresh(args)
+    refresh(runtime, args)
 
 
 if __name__ == "__main__":
     try:
-        main()
+        main(SYSTEM_RUNTIME, sys.argv[1:])
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         print(f"Refresh failed: {error}", file=sys.stderr)
         sys.exit(1)
