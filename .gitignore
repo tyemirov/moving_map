@@ -17,3 +17,8 @@ public/dist/
 /images/timescale/data/
 .env.*
 !.env.example
+
+# BEGIN MPRLAB-GOVERNANCE
+/.mprlab/*-PLAN.md
+/_scratch/
+# END MPRLAB-GOVERNANCE
