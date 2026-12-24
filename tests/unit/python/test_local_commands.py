@@ -52,6 +52,16 @@ def test_down_stops_only_the_project_without_an_environment_file(run_make):
     assert calls == ["/|compose --project-name map-test stop"]
 
 
+def test_down_ignores_a_compose_file_from_the_shell(run_make, tmp_path, monkeypatch):
+    seen = tmp_path / "compose-file"
+    docker = tmp_path / "programs" / "docker"
+    docker.write_text(docker.read_text().replace("exit ", f'echo "${{COMPOSE_FILE-unset}}" > "{seen}"\nexit '))
+    monkeypatch.setenv("COMPOSE_FILE", "docker-compose.yml")
+    status, _ = run_make("down")
+    assert status == 0
+    assert seen.read_text() == "unset\n"
+
+
 def test_up_builds_and_waits_for_the_services(run_make):
     status, calls = run_make("up")
     assert status == 0
