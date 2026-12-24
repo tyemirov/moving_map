@@ -9,7 +9,7 @@ UNIT_REQUIREMENTS := tests/unit/requirements.txt
 test: test-python test-frontend
 
 test-python: $(UNIT_ENVIRONMENT)/.installed
-	PYTHONDONTWRITEBYTECODE=1 $(UNIT_PYTHON) -m pytest -c tests/unit/pytest.ini $(PYTEST_ARGS)
+	PYTHONDONTWRITEBYTECODE=1 $(UNIT_PYTHON) -m pytest -c tests/unit/pytest.ini tests/unit/python $(PYTEST_ARGS)
 
 test-frontend:
 	node --test tests/unit/frontend/*.test.mjs
