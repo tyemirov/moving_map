@@ -19,12 +19,10 @@ $(UNIT_ENVIRONMENT)/.installed: $(UNIT_REQUIREMENTS)
 	$(UNIT_PYTHON) -m pip install --quiet --requirement $(UNIT_REQUIREMENTS)
 	touch $@
 
-# Complete integration suite. Run it only inside an authorized delivery.
+# Integration tests that TESTS selects, such as TESTS="imports refresh".
+# Without TESTS, this is the complete suite. Run that only inside an authorized delivery.
 test-integration:
-	git submodule update --init images/CrunchyData/pg_tileserv
-	npm ci --prefix frontend
-	cd frontend && npx --no-install playwright install --only-shell chromium
-	bash tests/smoke/run.sh
+	bash tests/smoke/run.sh $(TESTS)
 
 ci: test test-integration
 

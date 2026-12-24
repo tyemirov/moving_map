@@ -56,7 +56,7 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   - `make test` passes from a clean checkout.
   - `make up` and `make down` start and stop only the local application and preserve its data.
 
-- [ ] [I002] (P0) {I001} Run only unit tests in GitHub Actions
+- [x] [I002] (P0) {I001} Run only unit tests in GitHub Actions
   Goal:
   Validate each pull request with the unit suite and reserve the complete integration suite for authorized delivery.
 

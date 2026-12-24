@@ -47,24 +47,28 @@ with `MOVING_MAP_ENV_FILE`.
 
 Stop the stack with `bash images/stop.sh` using the same `MOVING_MAP_PROJECT`.
 
-## Regression tests
+## Tests
 
-GitHub Actions runs the regression tests on pushes and pull requests to `master`.
-The tests build the frontend and Docker images, check data imports and rollback,
-and exercise the HTTPS map, tiles, and geocoding in Chromium before and after a
-stack restart.
+GitHub Actions runs `make test`, the unit suite, for every pull request and every
+push to `master`. It needs Python 3.11 or later and Node.js 22, and it uses no
+containers or live services.
 
-Run the same checks on Linux amd64 with Node.js 22, Docker Compose, Python 3,
-curl, and OpenSSL. The tests create and remove their own database volumes and
-use the small datasets in `tests/smoke/fixtures`.
+The integration tests build the Docker images and use the small datasets in
+`tests/smoke/fixtures`. They create and remove their own database volumes. Run
+the tests that a change affects by name:
 
 ```sh
-git submodule update --init images/CrunchyData/pg_tileserv
-npm ci --prefix frontend
-npm run build --prefix frontend
-(cd frontend && npx --no-install playwright install --with-deps --only-shell chromium)
-bash tests/smoke/run.sh
+make test-integration TESTS="imports refresh"
 ```
+
+- `imports` checks the data loaders and their rollback.
+- `refresh` checks the map data refresh and a failed publication.
+- `map` checks the HTTPS map, tiles, and geocoding in Chromium before and after a
+  stack restart. It also installs the frontend packages and Chromium.
+
+They need Linux amd64, Docker Compose, Python 3, curl, and OpenSSL. `map` also
+needs Git, Node.js 22, and the system libraries for Chromium. Without `TESTS`, the
+command runs the complete suite, which is reserved for an authorized delivery.
 
 ## Refresh map data
 
