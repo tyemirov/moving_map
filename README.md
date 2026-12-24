@@ -33,6 +33,9 @@ with `MOVING_MAP_ENV_FILE`.
   `images/nominatim-db` and `images/nominatim-flatnode`. A completed Nominatim
   import includes the `import-finished` marker. Replication is enabled by
   setting `NOMINATIM_REPLICATION_URL`.
+- `MOVING_MAP_NOMINATIM_IMAGE` selects a Btrfs image file that holds a completed
+  import in `postgres` and `flatnode`, in place of the two directories above.
+  The Nominatim container then needs `SYS_ADMIN` and loop devices to mount it.
 - `MOVING_MAP_DATA` defaults to `data` and must include `config.json` and the MBTiles
   files referenced there.
 - `MOVING_MAP_TLS_DIR` selects the preview certificates.

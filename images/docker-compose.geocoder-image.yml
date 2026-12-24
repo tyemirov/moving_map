@@ -1,0 +1,20 @@
+# Added by compose.sh when MOVING_MAP_NOMINATIM_IMAGE is set.
+services:
+  nominatim:
+    build:
+      context: ./geocoder
+    image: moving-map/nominatim-image:4.4
+    init: true
+    stop_grace_period: 2m
+    # Mounting the image needs loop devices. The start script drops these
+    # capabilities before it starts Nominatim.
+    cap_add: [SYS_ADMIN]
+    security_opt: ["apparmor=unconfined"]
+    devices: ["/dev/loop-control:/dev/loop-control"]
+    device_cgroup_rules: ["b 7:* rwm"]
+    volumes: !override
+      - type: bind
+        source: ${MOVING_MAP_NOMINATIM_IMAGE:?Set MOVING_MAP_NOMINATIM_IMAGE}
+        target: /volume/geocoder.btrfs
+        bind:
+          create_host_path: false
