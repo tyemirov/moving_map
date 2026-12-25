@@ -148,7 +148,8 @@ test("a failed county lookup tells the user", async (testContext) => {
 
 const laterViews = [
   ["the home button", () => map.fire("home")],
-  ["a search result", () => browser.geocoderHandlers.get("result")()],
+  ["a selected place", () => browser.geocoderHandlers.get("result")()],
+  ["a list of places", () => browser.geocoderHandlers.get("results")({ features: [{}] })],
 ];
 const countyAnswers = [
   ["result", { features: [{ properties: { address: { county: "Fixture", state: "Kansas" } } }] }],
@@ -178,6 +179,16 @@ for (const [laterView, showLaterView] of laterViews) {
     assert.equal(browser.notice.hidden, true);
   });
 }
+
+test("a search without results does not cancel a county lookup", async (testContext) => {
+  stubFetch(testContext, {
+    reverse: countyAnswers[0][1], search: { features: [{ geometry: { coordinates: [], bounds: [0, 0, 1, 1] } }] },
+  });
+  const lookup = locateAt(position);
+  browser.geocoderHandlers.get("results")({ features: [] });
+  await lookup;
+  assert.deepEqual(map.fittedBounds.at(-1).bounds, [0, 0, 1, 1]);
+});
 
 test("the location button reports success, failure, and missing support", () => {
   const controlMap = new FakeMap();

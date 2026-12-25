@@ -4,7 +4,8 @@ import { clearNotice, showNotice } from "./notice.js";
 
 const RETRY_DELAY = 30_000;
 const LOAD_FAILURE = "Part of the map did not load. The map tries again automatically.";
-const CHECK_TIMEOUT = 20_000;
+// pg_tileserv stops a slow request after 35 seconds.
+const CHECK_TIMEOUT = 40_000;
 
 /** @typedef {import("maplibre-gl").StyleSpecification} Style */
 

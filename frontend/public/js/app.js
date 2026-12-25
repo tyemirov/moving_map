@@ -58,6 +58,10 @@ map.on(mapEvents.locating, () => {
 geocoderControl.on("result", () => {
   latestView += 1;
 });
+// The Enter key moves the map to all results without a selected one.
+geocoderControl.on("results", ({ features }) => {
+  if (features?.length) latestView += 1;
+});
 map.on(mapEvents.located, showCounty);
 map.on(mapEvents.locationFailed, (/** @type {import("./mapEvents.js").LocationFailedEvent} */ { message }) => {
   if (locationView === latestView) showNotice("location", message);
