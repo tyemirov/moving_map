@@ -142,7 +142,7 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   - A test distinguishes a failed search from a search with no results.
   - A browser test covers the visible location error and the update after reconnection.
 
-- [ ] [I008] (P2) {I003,I004} Rewrite the README for the current contract
+- [x] [I008] (P2) {I003,I004} Rewrite the README for the current contract
   Goal:
   Describe one way to run, test, and refresh the application.
 

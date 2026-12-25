@@ -2,6 +2,9 @@ PYTHON ?= python3
 ENVIRONMENT := .venv
 ENVIRONMENT_PYTHON := $(ENVIRONMENT)/bin/python
 REQUIREMENTS := requirements.txt tests/unit/requirements.txt
+# A dry run executes each recipe that names the MAKE variable. This name keeps
+# "make --dry-run up" from starting the services.
+INSTALL = $(MAKE) --no-print-directory install
 
 .PHONY: install test test-python test-frontend test-integration ci up down
 
@@ -37,7 +40,7 @@ up:
 	git submodule update --init images/CrunchyData/pg_tileserv
 	status=0; \
 	bash images/start.sh --build --wait timescale && \
-		$(MAKE) --no-print-directory install && \
+		$(INSTALL) && \
 		$(ENVIRONMENT_PYTHON) data/refresh.py prepare || status=$$?; \
 	bash images/start.sh --build --wait || status=$$?; \
 	exit $$status
