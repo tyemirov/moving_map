@@ -12,6 +12,7 @@ import { clearNotice, showNotice } from "./notice.js";
 const map = new maplibregl.Map(mapConfig);
 // Only the latest request for a view can move the map or show its failure.
 let latestView = 0;
+let locationView = 0;
 
 function showUnitedStates() {
   latestView += 1;
@@ -24,9 +25,8 @@ function showUnitedStates() {
 
 /** @param {import("./mapEvents.js").LocatedEvent} event */
 async function showCounty({ coords }) {
-  latestView += 1;
-  const view = latestView;
-  clearNotice("location");
+  const view = locationView;
+  if (view !== latestView) return;
   try {
     const county = await findCounty(coords);
     const boundary = county && (await findCountyBoundary(county));
@@ -50,10 +50,17 @@ function updateZoomLevel() {
 }
 
 map.on(mapEvents.home, showUnitedStates);
+map.on(mapEvents.locating, () => {
+  latestView += 1;
+  locationView = latestView;
+  clearNotice("location");
+});
+geocoderControl.on("result", () => {
+  latestView += 1;
+});
 map.on(mapEvents.located, showCounty);
 map.on(mapEvents.locationFailed, (/** @type {import("./mapEvents.js").LocationFailedEvent} */ { message }) => {
-  latestView += 1;
-  showNotice("location", message);
+  if (locationView === latestView) showNotice("location", message);
 });
 map.on("zoomend", updateZoomLevel);
 updateZoomLevel();
