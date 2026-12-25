@@ -349,7 +349,7 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   - Make each schema or data change to the production database a tracked Python migration in `data/map_database/migrations/versions`.
   - Use calendar versioning.
   - Keep production activation outside this issue.
-  - Set the `service-origin` value of the published page to `https://movingmap-api.tyemirov.net`. The page already supports it.
+  - Set the `service-origin` value of the published page to `https://movingmap-api.tyemirov.net`. The page already supports it. Each response of the services must have exactly one `Access-Control-Allow-Origin` header.
 
   Findings from FWD v9.3.56:
   - A service accepts only named volumes. The manifest check rejects `cap_add`, `devices`, `privileged`, and `shm_size` as unknown fields.

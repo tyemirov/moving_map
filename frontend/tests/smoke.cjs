@@ -29,6 +29,17 @@ async function readTile(url, layerName) {
     return polygon;
 }
 
+async function checkOtherOrigin() {
+    // A repeated header arrives as "*, *", which browsers refuse.
+    for (const url of [weatherPath, '/tileserver/fonts/NotoSans-Regular/0-255.pbf', '/nominatim/status']) {
+        const response = await fetch(origin + url, {
+            headers: { Origin: 'https://page.test' }, signal: AbortSignal.timeout(15_000),
+        });
+        assert.equal(response.status, 200, url);
+        assert.equal(response.headers.get('access-control-allow-origin'), '*', url);
+    }
+}
+
 async function checkTiles() {
     const county = await readTile('/tileserver/data/us-counties/4/3/6.pbf', 'us_counties');
     assert.equal(county.properties.namelsad, 'Fixture County');
@@ -280,6 +291,7 @@ async function checkFailures(browser) {
 
 async function main() {
     await checkTiles();
+    await checkOtherOrigin();
     const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
     try {
         const page = await browser.newPage({

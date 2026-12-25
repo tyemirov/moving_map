@@ -24,11 +24,11 @@ Each item was compared with the source, not only with its issue.
 | T2 to T6 | Complete | `make test` needs no containers, and one workflow runs it. `make test-integration` selects tests by name. |
 | O1 to O8 | Complete | No tracked file from these items remains, and `requirements.txt` has only the ORM libraries. |
 | S1 to S7 | Complete | No tracked file has the extension `.sql`, no source has a checksum, and Alembic owns the tables. |
-| C1 to C5 | Complete | The integration test `startup` starts each service alone and stops one service at a time. |
-| F1 to F11 | Complete | Unit tests and the integration test `map` cover the behavior. |
+| C1 to C5 | Complete | The configuration and the Dockerfiles have each change. The integration test `startup` starts nginx and `pg_tileserv` without the other services and stops the database. |
+| F1 to F11 | Complete | The source has each change. Unit tests and the integration test `map` cover the behavior. |
 | R1 to R3 | **Open** | `F001` is blocked: `fwd` and its operator configuration are not installed. |
 | R4 | Partly complete | The page reads the service origin from `index.html`. The separate hostname needs the deployment. |
-| W1 to W3 | Complete | A unit test compares the README with the source and rejects machine names. |
+| W1 to W3 | Complete | A unit test compares the README with the source and rejects machine names. `TERMINOLOGY.md` has the project terms. |
 
 The audit finds three open subjects: D3 (`P002`), the deployment (`F001` with R1 to R4 and T1), and therefore `I009`.
 
