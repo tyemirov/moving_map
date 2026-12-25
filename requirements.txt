@@ -1,5 +1,2 @@
-psycopg2
-python-dotenv
 pandas
-matplotlib
 xlrd

@@ -61,7 +61,7 @@ the tests that a change affects by name:
 make test-integration TESTS="imports refresh"
 ```
 
-- `imports` checks the data loaders and their rollback.
+- `imports` checks the ZIP code and sales tax loaders and their rollback.
 - `refresh` checks the map data refresh and a failed publication.
 - `map` checks the HTTPS map, tiles, and geocoding in Chromium before and after a
   stack restart. It also installs the frontend packages and Chromium.
@@ -93,7 +93,9 @@ python3 data/refresh.py tiles --output data/src/tile-release
 ```
 
 Point `MOVING_MAP_DATA` at the completed tile release when starting the map.
-Use a new output directory for another tile release. The database records
+Use a new output directory for another tile release. Older releases
+have layer names such as `tl_2023_us_county`. Build a new release to get the current
+names, such as `us_counties`. The database records
 source URLs and checksums in `public.map_refresh_status.sources`. The tile
 release records its sources in `sources.json`. The PostalPro loader reports
 the workbook URL and row count.
@@ -119,19 +121,13 @@ The sales tax loader takes ZIP-level CSVs from Avalara in
 `bash data/scripts/upload_sales_taxes.sh` after loading ZIP boundary data.
 [Avalara rate tables](https://www.avalara.com/us/en/taxrates/download-tax-tables.html)
 
-## Legacy data tools
+## Data tools
 
 `bash data/scripts/dpsql.sh 'SELECT current_database()'` runs SQL in the selected
 Compose project's Timescale service. The loaders use the same `MOVING_MAP_PROJECT`
 and `MOVING_MAP_ENV_FILE` settings. Export `MOVING_MAP_DATA` when source data is
-outside the checkout. Shapefile imports require `shp2pgsql` and `unzip` on the
-host. Excel imports use the Python dependencies in `requirements.txt` and may
-also take a CSV file as input.
-
-The partitioned and Timescale weather importers target different table schemas.
-The Timescale importer accepts `--resume` to use an existing
-`weather_observations_staging` table. The active weather tile migration is the
-one in the startup commands above. The earlier function is in `data/sql/archive`.
+outside the checkout. Excel ZIP code imports use the Python dependencies in
+`requirements.txt` and may also take a CSV file as input.
 
 ## Backend Setup
 

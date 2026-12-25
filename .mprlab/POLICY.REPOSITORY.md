@@ -3,7 +3,7 @@
 ## Database Access
 
 - TimescaleDB stores the map layers and weather observations. Nominatim owns a separate database that application code never accesses directly.
-- Application-authored SQL remains in the refresh pipeline, the loaders, the weather tile function, the smoke suite, and the obsolete files that `I003` removes. Issue `I004` replaces it with an ORM.
+- Application-authored SQL remains in the refresh pipeline, the loaders, the weather tile function, and the smoke suite. Issue `I004` replaces it with an ORM.
 - Add no new application-authored SQL while `I004` is open.
 
 ## Repository CI Requirements

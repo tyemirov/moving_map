@@ -298,6 +298,17 @@ def test_tile_release_contains_every_archive_and_its_configuration(system, cache
     assert {path.stem for path in output.glob("*.mbtiles")} == names
 
 
+def test_tile_layers_use_the_same_names_as_the_database_layers(system, cached_sources, tmp_path):
+    refresh.build_tiles(system.runtime, tile_options(cached_sources, tmp_path / "release"))
+    layers = {command[command.index("-nln") + 1] for command in system.commands if "-nln" in command}
+    assert layers == {"us_counties", "us_states", "us_zipcodes", "us_coastline", "countries", "us_border"}
+
+
+def test_the_default_tile_configuration_uses_the_release_names():
+    configuration = json.loads((refresh.DATA / "config.json").read_text())
+    assert set(configuration["data"]) == {name for name, *_ in refresh.TILESETS}
+
+
 def test_tile_release_never_replaces_an_existing_release(system, tmp_path):
     output = tmp_path / "release"
     output.mkdir()

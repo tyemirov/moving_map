@@ -22,7 +22,7 @@
     "countries": {
       "mbtiles": "src/ne_10m_admin_0_countries.mbtiles"
     },
-    "us_coastline": {
+    "us-coastline": {
       "mbtiles": "src/tl_2023_us_coastline.mbtiles"
     }
   }

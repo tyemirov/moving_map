@@ -68,7 +68,7 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   - The workflow runs `make test` for a pull request and a push to `master`.
   - No workflow reaches `make ci` or the complete integration suite.
 
-- [ ] [I003] (P1) {I002} Remove obsolete code
+- [x] [I003] (P1) {I002} Remove obsolete code
   Goal:
   Keep one current path for each operation.
 
@@ -134,6 +134,7 @@ Format: `- [ ] [B042] (P1) {I007} Title`
 
   Requirements:
   - Complete W1 and W2 in `docs/governance-gaps.md`.
+  - Make the default `data/config.json` match the files that `data/refresh.py tiles` builds. It names older archives that no current command creates.
 
   Validation:
   - Each documented command exists.
