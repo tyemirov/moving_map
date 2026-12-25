@@ -18,7 +18,7 @@ Each item was compared with the source, not only with its issue.
 | Items | Result | Evidence |
 | --- | --- | --- |
 | D1, D2 | Complete | `I004` uses the ORM. `P001` records the hosts. |
-| D3 | Partly complete | `P002` is decided, and the primary checkout is on `master`. The worktree stays until the owner approves its removal. |
+| D3 | Complete | `P002` is decided, the primary checkout is on `master`, and the worktree is removed. |
 | G1 to G7 | Complete | The Governor check passes. `uv` 0.14.0 runs `uv run --script`. |
 | T1 | Complete | The `Makefile` has every target. A unit test checks that `deploy` calls `fwd deploy --app-root`. |
 | T2 to T6 | Complete | `make test` needs no containers, and one workflow runs it. `make test-integration` selects tests by name. |
@@ -32,7 +32,7 @@ Each item was compared with the source, not only with its issue.
 | R4 | Complete in the source | The published page uses `movingmap-api.tyemirov.net`. The hostname answers after the first deployment (`F002`). |
 | W1 to W3 | Complete | A unit test compares the README with the source and rejects machine names. `TERMINOLOGY.md` has the project terms. |
 
-The audit finds one open subject: the worktree of D3. `I009` therefore stays open. The first deployment is outside `I009`, and `F002` tracks it.
+The audit finds no open gap in the source. The first deployment is outside `I009`, and `F002` tracks it.
 
 ## Decisions
 
