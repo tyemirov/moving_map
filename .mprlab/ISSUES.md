@@ -379,7 +379,7 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   Validation:
   - The decision identifies every delivery target that `F001` declares.
 
-- [ ] [P002] (P1) Decide what to keep from the primary checkout
+- [x] [P002] (P1) Decide what to keep from the primary checkout
   Goal:
   Decide which uncommitted work to keep, so that `master` can return to the primary checkout.
 
@@ -387,7 +387,10 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   - Review the files whose contents exist in no commit or stash. A comparison on December 24, 2026 found 17.
   - Delete or replace nothing without the owner's approval.
 
-  Findings, with the recommendation to discard all 17 files:
+  - Decided December 24, 2026: the owner discarded all 17 files. The primary checkout is on `master`.
+  - The separate `images/CrunchyData/pg_tileserv` repository was not part of the comparison and is unchanged. It has an untracked `config/config.toml` and a renamed theme directory.
+
+  Findings about the 17 files:
   - Ten files differ from commit `6b0a4c5` only in spaces and empty lines: `data/scripts/common.sh`, the three `create_temperature_observations*.sh` scripts, `denormalize_us_weather_data.sh`, the two `upload_us_weather_observations*.sh` scripts, and `Dockerfile`, `postgresql.conf`, and `postgresql copy.conf` in `images/timescale`.
   - `get_ws_days_by_temp_observations_range.sql` is an older version of the function in commit `ae99d10`. The `weather_station_days` table replaces both.
   - `mapConfig.js` has the weather layer turned off. `master` shows it.

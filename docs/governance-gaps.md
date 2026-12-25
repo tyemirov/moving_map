@@ -18,7 +18,7 @@ Each item was compared with the source, not only with its issue.
 | Items | Result | Evidence |
 | --- | --- | --- |
 | D1, D2 | Complete | `I004` uses the ORM. `P001` records the hosts. |
-| D3 | **Open** | The primary checkout still has uncommitted work. `P002` needs the owner's decision for each file. |
+| D3 | Partly complete | `P002` is decided, and the primary checkout is on `master`. The worktree stays until the open pull requests are merged. |
 | G1 to G7 | Complete | The Governor check passes. `uv` 0.14.0 runs `uv run --script`. |
 | T1 | **Open** | The `Makefile` has every target except `deploy`, which `F001` adds. |
 | T2 to T6 | Complete | `make test` needs no containers, and one workflow runs it. `make test-integration` selects tests by name. |
@@ -30,7 +30,7 @@ Each item was compared with the source, not only with its issue.
 | R4 | Partly complete | The page reads the service origin from `index.html`. The separate hostname needs the deployment. |
 | W1 to W3 | Complete | A unit test compares the README with the source and rejects machine names. `TERMINOLOGY.md` has the project terms. |
 
-The audit finds three open subjects: D3 (`P002`), the deployment (`F001` with R1 to R4 and T1), and therefore `I009`.
+The audit finds two open subjects: the worktree of D3, and the deployment (`F001` with R1 to R4 and T1). `I009` therefore stays open.
 
 ## Decisions
 
