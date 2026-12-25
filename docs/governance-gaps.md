@@ -12,25 +12,27 @@ The evidence describes the repository at the audit date. `.mprlab/ISSUES.md` tra
 
 ## Final audit
 
-Audit date: December 24, 2026. Audited source: the pull requests for `I001` to `I008` and the first part of `F001`.
+Audit date: December 24, 2026. Audited source: `I001` to `I008` on `master`, and the pull request that adds the deployment files of `F001`.
 Each item was compared with the source, not only with its issue.
 
 | Items | Result | Evidence |
 | --- | --- | --- |
 | D1, D2 | Complete | `I004` uses the ORM. `P001` records the hosts. |
-| D3 | Partly complete | `P002` is decided, and the primary checkout is on `master`. The worktree stays until the open pull requests are merged. |
+| D3 | Partly complete | `P002` is decided, and the primary checkout is on `master`. The worktree stays until `F001` is complete. |
 | G1 to G7 | Complete | The Governor check passes. `uv` 0.14.0 runs `uv run --script`. |
-| T1 | **Open** | The `Makefile` has every target except `deploy`, which `F001` adds. |
+| T1 | Complete | The `Makefile` has every target. A unit test checks that `deploy` calls `fwd deploy --app-root`. |
 | T2 to T6 | Complete | `make test` needs no containers, and one workflow runs it. `make test-integration` selects tests by name. |
 | O1 to O8 | Complete | No tracked file from these items remains, and `requirements.txt` has only the ORM libraries. |
 | S1 to S7 | Complete | No tracked file has the extension `.sql`, no source has a checksum, and Alembic owns the tables. |
 | C1 to C5 | Complete | The configuration and the Dockerfiles have each change. The integration test `startup` starts nginx and `pg_tileserv` without the other services and stops the database. |
 | F1 to F11 | Complete | The source has each change. Unit tests and the integration test `map` cover the behavior. |
-| R1 to R3 | **Open** | `F001` is blocked: `fwd` and its operator configuration are not installed. |
-| R4 | Partly complete | The page reads the service origin from `index.html`. The separate hostname needs the deployment. |
+| R1 | **Open** | `make deploy` exists, but `fwd` and its operator configuration are not installed. |
+| R2 | Complete | FWD and Governor accept the manifest, which selects calendar versions. |
+| R3 | Partly complete | The manifest declares the Pages site with its release marker. Pages still serves the root of `master` until the first deployment. |
+| R4 | Partly complete | The published page uses `movingmap-api.tyemirov.net`. The hostname answers only after the first deployment. |
 | W1 to W3 | Complete | A unit test compares the README with the source and rejects machine names. `TERMINOLOGY.md` has the project terms. |
 
-The audit finds two open subjects: the worktree of D3, and the deployment (`F001` with R1 to R4 and T1). `I009` therefore stays open.
+The audit finds two open subjects: the worktree of D3, and the installation and first use of `fwd` (`F001` with R1, R3, and R4). `I009` therefore stays open.
 
 ## Decisions
 

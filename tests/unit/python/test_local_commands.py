@@ -30,7 +30,7 @@ def checkout(tmp_path):
 
 @pytest.fixture
 def run_make(checkout, tmp_path):
-    """Run a Make target with recorded stand-ins for docker and git."""
+    """Run a Make target with recorded stand-ins for docker, python, and fwd."""
     programs = tmp_path / "programs"
     programs.mkdir()
     calls = tmp_path / "docker-calls"
@@ -38,9 +38,9 @@ def run_make(checkout, tmp_path):
     docker.write_text(f'#!/bin/sh\necho "$PWD|$*" >> "{calls}"\nexit "${{DOCKER_STATUS:-0}}"\n')
     python = checkout / ".venv" / "bin" / "python"
     python.write_text(f'#!/bin/sh\necho "$PWD|python $*" >> "{calls}"\nexit "${{PREPARE_STATUS:-0}}"\n')
-    git = programs / "git"
-    git.write_text("#!/bin/sh\nexit 0\n")
-    for program in (docker, git, python):
+    fwd = programs / "fwd"
+    fwd.write_text(f'#!/bin/sh\necho "fwd $*" >> "{calls}"\n')
+    for program in (docker, python, fwd):
         program.chmod(0o755)
 
     def run(target, *options, docker_status=0, prepare_status=0):
@@ -71,7 +71,7 @@ def test_down_ignores_a_compose_file_from_the_shell(run_make, tmp_path, monkeypa
     assert seen.read_text() == "unset\n"
 
 
-@pytest.mark.parametrize("target", ["up", "down"])
+@pytest.mark.parametrize("target", ["up", "down", "deploy"])
 def test_a_dry_run_starts_and_stops_nothing(run_make, target):
     assert run_make(target, "--dry-run") == (0, [])
 
@@ -112,3 +112,13 @@ def test_up_starts_the_other_services_when_the_database_fails(run_make):
 def test_a_docker_failure_fails_the_command(run_make, target):
     status, _ = run_make(target, docker_status=1)
     assert status != 0
+
+
+def test_deploy_delegates_the_complete_delivery_to_fwd(run_make, checkout):
+    assert run_make("deploy") == (0, [f"fwd deploy --app-root {checkout}"])
+
+
+def test_deploy_uses_the_selected_fwd(run_make):
+    status, calls = run_make("deploy", "FWD_EXECUTABLE=false")
+    assert status != 0
+    assert calls == []

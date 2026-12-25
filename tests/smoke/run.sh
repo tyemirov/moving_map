@@ -5,7 +5,7 @@ smoke_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 root=$(cd -- "$smoke_dir/../.." && pwd)
 
 # Run the named tests, or the complete suite when no name is given.
-available_tests=(imports refresh migrations startup map)
+available_tests=(imports refresh migrations startup deployment map)
 selected_tests=("$@")
 if (( $# == 0 )); then
     selected_tests=("${available_tests[@]}")
@@ -17,7 +17,7 @@ is_selected() {
 
 for test_name in "${selected_tests[@]}"; do
     case "$test_name" in
-        imports|refresh|migrations|startup|map) ;;
+        imports|refresh|migrations|startup|deployment|map) ;;
         *)
             printf 'Unknown integration test: %s\nAvailable tests: %s\n' "$test_name" "${available_tests[*]}" >&2
             exit 2
@@ -26,9 +26,6 @@ for test_name in "${selected_tests[@]}"; do
 done
 printf 'Integration tests: %s\n' "${selected_tests[*]}"
 
-if is_selected startup || is_selected map; then
-    git -C "$root" submodule update --init images/CrunchyData/pg_tileserv
-fi
 if is_selected map; then
     npm ci --prefix "$root/frontend"
     (cd -- "$root/frontend" && npx --no-install playwright install --only-shell chromium)
@@ -46,6 +43,9 @@ export MOVING_MAP_TLS_DIR="$scratch/certs"
 export MOVING_MAP_TIMESCALE_DATA="$scratch/unused-timescale"
 export MOVING_MAP_NOMINATIM_DB="$scratch/unused-nominatim"
 export MOVING_MAP_NOMINATIM_FLATNODE="$scratch/unused-flatnode"
+# The deployment test writes its own Compose project here.
+export DEPLOYMENT_PROJECT_FILE="$scratch/deployment.json"
+export DEPLOYMENT_TILE_RELEASE="$scratch/deployed-tile-release"
 password=$(openssl rand -hex 24)
 printf 'POSTGRES_USER=smoke\nPOSTGRES_DB=smoke\nPOSTGRES_PASSWORD=%s\n' "$password" > "$MOVING_MAP_ENV_FILE"
 
@@ -61,6 +61,11 @@ cleanup() {
     if ! compose down --volumes --rmi local --timeout 10; then
         status=1
     fi
+    if [[ -f "$DEPLOYMENT_PROJECT_FILE" ]] &&
+        ! docker compose --project-name "$MOVING_MAP_PROJECT-deployment" \
+            -f "$DEPLOYMENT_PROJECT_FILE" down --volumes --rmi local --timeout 10; then
+        status=1
+    fi
     rm -r -- "$scratch"
     exit "$status"
 }
@@ -69,8 +74,8 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-mkdir -p -- "$MOVING_MAP_DATA/src" "$MOVING_MAP_TLS_DIR"
-chmod a+rx -- "$MOVING_MAP_DATA"
+mkdir -p -- "$MOVING_MAP_DATA/src" "$MOVING_MAP_TLS_DIR" "$DEPLOYMENT_TILE_RELEASE"
+chmod a+rx -- "$MOVING_MAP_DATA" "$DEPLOYMENT_TILE_RELEASE"
 certificate="$MOVING_MAP_TLS_DIR/moving-map.pem"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' \
     -addext 'subjectAltName=IP:127.0.0.1' \
@@ -79,6 +84,11 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' \
 
 python=${INTEGRATION_PYTHON:-$root/.venv/bin/python}
 export PYTHONDONTWRITEBYTECODE=1
+
+if is_selected deployment; then
+    "$python" -m pytest -c "$smoke_dir/pytest.ini" "$smoke_dir/test_deployment.py"
+    if (( ${#selected_tests[@]} == 1 )); then exit 0; fi
+fi
 
 if is_selected map; then
     compose build
@@ -91,7 +101,7 @@ compose up -d --no-build --wait --wait-timeout 120 timescale
 
 database_tests=()
 for test_name in "${selected_tests[@]}"; do
-    if [[ "$test_name" != map && "$test_name" != startup ]]; then
+    if [[ "$test_name" != map && "$test_name" != startup && "$test_name" != deployment ]]; then
         database_tests+=("$smoke_dir/test_$test_name.py")
     fi
 done

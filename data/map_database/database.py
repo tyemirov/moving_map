@@ -37,6 +37,11 @@ class MapDatabase:
         self.migrations.set_main_option("script_location", str(MIGRATIONS))
         self.migrations.attributes["engine"] = self.engine
 
+    def connect(self) -> None:
+        """Check that the server accepts connections to this database."""
+        with self.engine.connect():
+            pass
+
     def _has_pending_migrations(self) -> bool:
         known = ScriptDirectory.from_config(self.migrations)
         with self.engine.connect() as connection:

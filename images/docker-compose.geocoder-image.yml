@@ -3,6 +3,7 @@ services:
   nominatim:
     build:
       context: ./geocoder
+      target: btrfs
     image: moving-map/nominatim-image:4.4
     init: true
     stop_grace_period: 2m

@@ -154,6 +154,18 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   - Each documented command exists.
   - No machine-specific path or hostname remains.
 
+- [ ] [I010] (P1) {F001} Refresh the deployed map data
+  Goal:
+  Load new source releases into the deployed map database.
+
+  Requirements:
+  - `data/refresh.py` finds the database only through the local Compose project. The deployed database has another project name and publishes no port.
+  - Select how a refresh reaches the deployed database without a port on the private network.
+  - Keep the atomic publication and the reload of the tile service.
+
+  Validation:
+  - An integration test refreshes a database of the deployed services.
+
 ## Maintenance
 
 - [ ] [M400R] (P2) Backlog hygiene and archive
@@ -359,6 +371,14 @@ Format: `- [ ] [B042] (P1) {I007} Title`
 
   Blocked:
   - `fwd` is not installed on this computer, and the operator directory `~/.config/fwd` does not exist. The owner must run `fwd install` and supply the inventory and the private inputs. Without them, `fwd app-plan-release` cannot run.
+
+  Progress:
+  - The manifest, `make deploy`, and the images of the deployed services exist. `fwd app-validate` of v9.3.56 accepts the manifest with placeholder values.
+  - The deployed tile service applies the pending migrations before it serves the layers. After a failure it answers with an error, writes the cause to its log, and tries again, because a service must not stop when a dependency fails. The integration test `deployment` starts the services of the manifest and covers a pending and a failed migration. For the geocoder it covers only an empty volume.
+  - The manifest can order the start of two services, but it cannot make one wait until another is ready. TileServer GL, Nominatim, and the proxy do not use the map database, so they can start while the migrations run.
+  - The geocoder uses named volumes and refuses to start without a completed import. A one-time check served a small import with the default 64 MB of shared memory.
+  - FWD copies every tracked file and refuses a Git submodule. The `pg_tileserv` build now downloads its exact source commit instead. FWD also refuses untracked files, so the owner must first move the files in the old `images/CrunchyData` directory of the primary checkout.
+  - The owner prepares the host with the steps in `README.md` before the first deployment.
 
   Validation:
   - The Governor check accepts the manifest.
