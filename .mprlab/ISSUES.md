@@ -384,8 +384,15 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   Decide which uncommitted work to keep, so that `master` can return to the primary checkout.
 
   Requirements:
-  - Review the 15 files whose contents exist in no commit or stash.
+  - Review the files whose contents exist in no commit or stash. A comparison on December 24, 2026 found 17.
   - Delete or replace nothing without the owner's approval.
+
+  Findings, with the recommendation to discard all 17 files:
+  - Ten files differ from commit `6b0a4c5` only in spaces and empty lines: `data/scripts/common.sh`, the three `create_temperature_observations*.sh` scripts, `denormalize_us_weather_data.sh`, the two `upload_us_weather_observations*.sh` scripts, and `Dockerfile`, `postgresql.conf`, and `postgresql copy.conf` in `images/timescale`.
+  - `get_ws_days_by_temp_observations_range.sql` is an older version of the function in commit `ae99d10`. The `weather_station_days` table replaces both.
+  - `mapConfig.js` has the weather layer turned off. `master` shows it.
+  - `docker-compose.yml`, `nginx.conf`, `stop.sh`, and `Dockerfile.postgis.16` are older versions of files in `master`.
+  - `images/timescale/start.sh` starts a container by hand. `make up` replaces it.
 
   Validation:
   - Each file has a recorded decision to keep or discard it.
