@@ -93,7 +93,9 @@ python3 data/refresh.py tiles --output data/src/tile-release
 ```
 
 Point `MOVING_MAP_DATA` at the completed tile release when starting the map.
-Use a new output directory for another tile release. The database records
+Use a new output directory for another tile release. Older releases
+have layer names such as `tl_2023_us_county`. Build a new release to get the current
+names, such as `us_counties`. The database records
 source URLs and checksums in `public.map_refresh_status.sources`. The tile
 release records its sources in `sources.json`. The PostalPro loader reports
 the workbook URL and row count.

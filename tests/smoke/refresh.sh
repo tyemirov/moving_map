@@ -8,8 +8,6 @@ check_data_refresh() {
     run_psql -d "$database" -v "stage=$stage" -f - < "$root/data/sql/refresh_stage.sql"
     run_psql -d "$database" -f - <<'SQL'
 SET search_path TO refresh_fixture, public;
-INSERT INTO weather_stations (station_id, latitude, longitude) VALUES
-    ('US000000001', 39.5, -98.5), ('US000000002', 39.5, -98.4);
 CREATE TABLE us_counties AS
 SELECT 1 AS gid, 'Fixture County'::text AS namelsad, '00001'::text AS zcta5ce20, 'Fixture'::text AS name,
        ST_Multi(ST_MakeEnvelope(-99, 39, -98, 40, 4326))::geometry(MultiPolygon, 4326) AS geom;
@@ -32,6 +30,13 @@ import refresh
 
 refresh.PSQL.extend(("-d", sys.argv[2]))
 with tempfile.TemporaryDirectory() as directory:
+    stations = Path(directory) / "ghcnd-stations.txt"
+    stations.write_text(
+        "US000000001  39.5000  -98.5000  100.0 KS FIXTURE 5.2 NNW\n"
+        "US000000002  39.5000  -98.4000  100.0 KS FIXTURE\n"
+        "CA000000001  50.0000  -98.5000  100.0 MB OTHER\n"
+    )
+    refresh.load_stations(refresh.SYSTEM_RUNTIME, stations, sys.argv[3])
     archive = Path(directory) / "weather.csv.gz"
     for year, date in ((2025, "20251231"), (2026, "20260101")):
         with gzip.open(archive, "wt") as output:
@@ -44,6 +49,10 @@ with tempfile.TemporaryDirectory() as directory:
             )
         refresh.load_year(refresh.SYSTEM_RUNTIME, archive, year, sys.argv[3])
 PY
+    local station_query="SELECT station_id, latitude, longitude, elevation, state, location_description, distance, direction
+        FROM $stage.weather_stations ORDER BY station_id"
+    test "$(run_psql -d "$database" -Atq -c "$station_query")" = \
+        $'US000000001|39.5|-98.5|100|KS|FIXTURE|5.2|NNW\nUS000000002|39.5|-98.4|100|KS|FIXTURE||'
     run_psql -d "$database" -v "stage=$stage" -f - < "$root/data/sql/refresh_layers.sql"
     run_psql -d "$database" -1 -v "stage=$stage" -v tiger_year=2026 -v 'receipt={}' -f - \
         < <(cat "$root/data/sql/refresh_publish.sql" "$root/data/sql/get_ws_days_by_temp_observations_range.sql")

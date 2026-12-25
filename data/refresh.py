@@ -136,6 +136,16 @@ def tiger_url(year, code, region="us"):
     return f"{TIGER}/TIGER{year}/{code}/tl_{year}_{region}_{code.lower()}.zip"
 
 
+def load_stations(runtime, path, stage):
+    with tempfile.TemporaryDirectory() as temp_dir:
+        station_csv = Path(temp_dir) / "stations.csv"
+        parse_stations_file(path, station_csv)
+        with station_csv.open("rb") as rows:
+            psql(runtime, "-c", f"""\\copy {stage}.weather_stations
+                (station_id, latitude, longitude, elevation, state, location_description, distance, direction)
+                FROM STDIN WITH (FORMAT csv)""".replace("\n", " "), stdin=rows)
+
+
 def load_year(runtime, path, year, stage):
     print(f"Loading daily temperatures for {year}", flush=True)
     with tempfile.TemporaryFile() as filtered, runtime.spawn(
@@ -209,13 +219,7 @@ def refresh(runtime, args):
             for path, table in shapes:
                 load_shape(runtime, path, table, stage)
 
-            with tempfile.TemporaryDirectory() as temp_dir:
-                station_csv = Path(temp_dir) / "stations.csv"
-                parse_stations_file(stations, station_csv)
-                with station_csv.open("rb") as rows:
-                    psql(runtime, "-c", f"""\\copy {stage}.weather_stations
-                        (station_id, latitude, longitude, elevation, state, location_description, distance, direction)
-                        FROM STDIN WITH (FORMAT csv)""".replace("\n", " "), stdin=rows)
+            load_stations(runtime, stations, stage)
             for year, path in weather.items():
                 load_year(runtime, path, year, stage)
 

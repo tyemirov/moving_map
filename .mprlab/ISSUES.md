@@ -134,6 +134,7 @@ Format: `- [ ] [B042] (P1) {I007} Title`
 
   Requirements:
   - Complete W1 and W2 in `docs/governance-gaps.md`.
+  - Make the default `data/config.json` match the files that `data/refresh.py tiles` builds. It names older archives that no current command creates.
 
   Validation:
   - Each documented command exists.
