@@ -16,6 +16,11 @@ const { forwardGeocode } = browser.geocoderOptions;
 const frontend = new URL("../../../frontend/", import.meta.url);
 const position = { coords: { latitude: 39.5, longitude: -98.5 } };
 
+function locateAt(found) {
+  map.fire("geolocationStart");
+  return map.fire("geolocationSuccess", found);
+}
+
 test("every map layer uses a declared source on the page origin", () => {
   const { sources, layers } = mapConfig.style;
   for (const layer of layers) assert.ok(sources[layer.source], layer.id);
@@ -118,7 +123,7 @@ test("a located user sees the surrounding county", async (testContext) => {
     reverse: { features: [{ properties: { address: { county: "Fixture", state: "Kansas" } } }] },
     search: { features: [{ geometry: { coordinates: [], bounds: [-99, 39, -98, 40] } }] },
   });
-  await map.fire("geolocationSuccess", position);
+  await locateAt(position);
   assert.equal(requests[1].searchParams.get("county"), "Fixture");
   assert.deepEqual(map.fittedBounds.at(-1).bounds, [-99, 39, -98, 40]);
   assert.equal(browser.notice.hidden, true);
@@ -127,7 +132,7 @@ test("a located user sees the surrounding county", async (testContext) => {
 test("a location without a county leaves the view unchanged and tells the user", async (testContext) => {
   const requests = stubFetch(testContext, { reverse: { features: [] } });
   const fittedBefore = map.fittedBounds.length;
-  await map.fire("geolocationSuccess", position);
+  await locateAt(position);
   assert.equal(requests.length, 1);
   assert.equal(map.fittedBounds.length, fittedBefore);
   assert.equal(browser.notice.hidden, false);
@@ -137,20 +142,39 @@ test("a location without a county leaves the view unchanged and tells the user",
 test("a failed county lookup tells the user", async (testContext) => {
   testContext.mock.method(console, "error", () => {});
   stubFetch(testContext, { reverse: { status: 502 } });
-  await map.fire("geolocationSuccess", position);
+  await locateAt(position);
   assert.equal(browser.notice.textContent, "The search for your county failed. Try again later.");
 });
 
-for (const [description, answer] of [
+const laterViews = [
+  ["the home button", () => map.fire("home")],
+  ["a search result", () => browser.geocoderHandlers.get("result")()],
+];
+const countyAnswers = [
   ["result", { features: [{ properties: { address: { county: "Fixture", state: "Kansas" } } }] }],
   ["failure", { status: 502 }],
-]) {
-  test(`a later request for a view cancels the ${description} of a county lookup`, async (testContext) => {
-    stubFetch(testContext, { reverse: answer, search: { features: [{ geometry: { coordinates: [], bounds: [0, 0, 1, 1] } }] } });
-    const lookup = map.fire("geolocationSuccess", position);
-    map.fire("home");
-    await lookup;
-    assert.deepEqual(map.fittedBounds.at(-1).bounds, config.usBounds);
+];
+
+for (const [laterView, showLaterView] of laterViews) {
+  for (const [description, answer] of countyAnswers) {
+    test(`${laterView} cancels the ${description} of a county lookup`, async (testContext) => {
+      stubFetch(testContext, { reverse: answer, search: { features: [{ geometry: { coordinates: [], bounds: [0, 0, 1, 1] } }] } });
+      const lookup = locateAt(position);
+      showLaterView();
+      const { length } = map.fittedBounds;
+      await lookup;
+      assert.equal(map.fittedBounds.length, length);
+      assert.equal(browser.notice.hidden, true);
+    });
+  }
+
+  test(`${laterView} cancels a wait for the position`, async (testContext) => {
+    const requests = stubFetch(testContext, {});
+    map.fire("geolocationStart");
+    showLaterView();
+    await map.fire("geolocationSuccess", position);
+    map.fire("geolocationError", { message: "Denied" });
+    assert.deepEqual(requests, []);
     assert.equal(browser.notice.hidden, true);
   });
 }
@@ -173,7 +197,8 @@ test("the location button reports success, failure, and missing support", () => 
   button.onclick();
   globalThis.navigator = navigator;
 
-  const [located, ...failures] = controlMap.fired;
+  const [located, ...failures] = controlMap.fired.filter(({ eventName }) => eventName !== "geolocationStart");
+  assert.equal(controlMap.fired.filter(({ eventName }) => eventName === "geolocationStart").length, 6);
   assert.deepEqual(located, { eventName: "geolocationSuccess", payload: position });
   assert.ok(failures.every(({ eventName }) => eventName === "geolocationError"));
   assert.deepEqual(failures.map(({ payload }) => payload.message), [
@@ -188,13 +213,14 @@ test("the location button reports success, failure, and missing support", () => 
 });
 
 test("a location failure is visible until the next attempt succeeds", async (testContext) => {
+  map.fire("geolocationStart");
   map.fire("geolocationError", { message: "Denied" });
   assert.deepEqual([browser.notice.hidden, browser.notice.textContent], [false, "Denied"]);
   stubFetch(testContext, {
     reverse: { features: [{ properties: { address: { county: "Fixture", state: "Kansas" } } }] },
     search: { features: [{ geometry: { coordinates: [], bounds: [-99, 39, -98, 40] } }] },
   });
-  await map.fire("geolocationSuccess", position);
+  await locateAt(position);
   assert.deepEqual([browser.notice.hidden, browser.notice.textContent], [true, ""]);
 });
 
@@ -224,7 +250,7 @@ test("a reconnection loads the data layers again and keeps the layer order", asy
   const layers = [...map.layers];
   const { sources, checks } = await reloadAfter(testContext, () => browser.page.cause("online"));
   assert.deepEqual(sources, dataSources);
-  assert.equal(checks[0], "https://map.test/pg_tileserv/public.us_counties/12/2048/1024.pbf?properties=namelsad,aland,awater");
+  assert.equal(checks[0], "https://map.test/pg_tileserv/public.us_counties/7/64/32.pbf?properties=namelsad,aland,awater");
   assert.deepEqual(map.layers, layers);
 });
 
@@ -236,11 +262,10 @@ test("a return to the page loads the data layers again", async (testContext) => 
   assert.deepEqual((await reloadAfter(testContext, change)).sources, dataSources);
 });
 
-test("an offline map keeps its tiles", async (testContext) => {
-  globalThis.navigator.onLine = false;
-  const { checks } = await reloadAfter(testContext, () => browser.view.cause("visibilitychange"));
-  globalThis.navigator.onLine = true;
-  assert.deepEqual(checks, []);
+test("the fonts load again with the labels", async (testContext) => {
+  map.reloadedGlyphs = [];
+  await reloadAfter(testContext, () => browser.view.cause("visibilitychange"));
+  assert.deepEqual(map.reloadedGlyphs, [mapConfig.style.glyphs]);
 });
 
 test("a failed source loads again only after its server answers", async (testContext) => {

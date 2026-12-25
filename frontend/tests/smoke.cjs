@@ -178,40 +178,88 @@ async function checkLocationFailure(page) {
     await alert.waitFor();
 }
 
+/** Record the responses to matching requests, and wait until no request is active. */
+function watchRequests(page, matches) {
+    const responses = [];
+    let active = 0;
+    const isWatched = request => matches(new URL(request.url()));
+    page.on('request', request => { if (isWatched(request)) active += 1; });
+    page.on('response', response => { if (isWatched(response.request())) responses.push(response); });
+    for (const event of ['requestfinished', 'requestfailed']) {
+        page.on(event, request => { if (isWatched(request)) active -= 1; });
+    }
+    return {
+        async settle() {
+            for (let quiet = 0; quiet < 10; quiet = active === 0 ? quiet + 1 : 0) await page.waitForTimeout(100);
+            return responses.splice(0).map(response => response.status());
+        },
+    };
+}
+
+const refuse = route => route.fulfill({ status: 502, body: 'unavailable' });
+
+function returnToPage(page) {
+    return page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+}
+
+async function checkFontRecovery(page) {
+    const fonts = '**/tileserver/fonts/**';
+    const failure = page.getByText('Part of the map did not load.');
+    const requests = watchRequests(page, url => url.pathname.startsWith('/tileserver/fonts/'));
+    await page.route(fonts, refuse);
+    await search(page, 'Fixtureville');
+    await page.locator('.maplibregl-ctrl-geocoder .suggestions li').first().click();
+    await waitForZoom(page, 8, 13);
+    await failure.waitFor();
+    await page.unroute(fonts, refuse);
+    await requests.settle();
+
+    await returnToPage(page);
+    // One request checks the server. The next one loads the font for the labels.
+    assert.deepEqual(await requests.settle(), [200, 200]);
+    assert.equal(await failure.isVisible(), false);
+    await home(page);
+}
+
 async function checkMapUpdates(page) {
-    const countyTiles = '**/pg_tileserv/public.us_counties/**';
-    const basemapTiles = url => url.hostname.endsWith('.basemaps.cartocdn.com');
-    const isCountyTile = status => result => (
-        result.url().includes('/pg_tileserv/public.us_counties/') && result.status() === status
-    );
     const failure = page.getByText('Part of the map did not load.');
     const zoomIn = page.getByRole('button', { name: 'Zoom in' });
-    const returnToPage = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    const countyTiles = '**/pg_tileserv/public.us_counties/**';
+    const isBasemapTile = url => url.hostname.endsWith('.basemaps.cartocdn.com');
+    const counties = watchRequests(page, url => url.pathname.startsWith('/pg_tileserv/public.us_counties/'));
+    const basemap = watchRequests(page, isBasemapTile);
     // The first view of the United States is below the lowest zoom level of the layers.
     await zoomIn.click();
     await waitForZoom(page, 4.1, 13);
+    await counties.settle();
 
-    const refuse = route => route.fulfill({ status: 502, body: 'unavailable' });
     await page.route(countyTiles, refuse);
-    await page.route(basemapTiles, refuse);
+    await page.route(isBasemapTile, refuse);
+    // The page opens at zoom level 5, so the basemap needs new tiles only at the next level.
     await zoomIn.click();
+    await waitForZoom(page, 5.1, 13);
+    await zoomIn.click();
+    await waitForZoom(page, 6.1, 13);
     await failure.waitFor();
-    await Promise.all([page.waitForResponse(isCountyTile(502)), returnToPage()]);
-    await failure.waitFor();
+    await counties.settle();
+    await basemap.settle();
+    await returnToPage(page);
+    // Only the check of the server runs, so the map keeps the tiles that it has.
+    assert.deepEqual(await counties.settle(), [502]);
+    assert.deepEqual(await basemap.settle(), [502]);
+    assert.ok(await failure.isVisible());
 
     await page.unroute(countyTiles, refuse);
-    await page.unroute(basemapTiles, refuse);
-    const loadedBasemapTiles = new Set();
-    page.on('response', result => {
-        if (basemapTiles(new URL(result.url())) && result.ok()) loadedBasemapTiles.add(new URL(result.url()).pathname);
-    });
+    await page.unroute(isBasemapTile, refuse);
     await page.context().setOffline(true);
-    await Promise.all([page.waitForResponse(isCountyTile(200)), page.context().setOffline(false)]);
+    await page.context().setOffline(false);
     await failure.waitFor({ state: 'hidden' });
-    // One request checks the server. More requests show that the failed tiles load again.
-    while (loadedBasemapTiles.size < 2) await page.waitForEvent('response');
+    for (const statuses of [await counties.settle(), await basemap.settle()]) {
+        assert.ok(statuses.length > 1 && statuses.every(status => status === 200), String(statuses));
+    }
 
-    await Promise.all([page.waitForResponse(isCountyTile(200)), returnToPage()]);
+    await returnToPage(page);
+    assert.ok((await counties.settle()).length > 1);
 }
 
 async function checkFailures(browser) {
@@ -223,6 +271,7 @@ async function checkFailures(browser) {
     await loadMap(page);
     await checkSearchFailure(page);
     await checkLocationFailure(page);
+    await checkFontRecovery(page);
     await checkMapUpdates(page);
     assert.deepEqual(errors, []);
     await page.close();
