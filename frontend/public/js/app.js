@@ -1,89 +1,82 @@
-import {mapConfig, config} from "./mapConfig.js";
-import {homeControl} from "./homeControl.js";
-import {geolocationControl} from "./geolocationControl.js";
-import {geocoderControl} from "./geocoderControl.js";
-import {requestNominatim} from "./nominatim.js";
+// @ts-check
+import { mapConfig, config } from "./mapConfig.js";
+import { homeControl } from "./homeControl.js";
+import { geolocationControl } from "./geolocationControl.js";
+import { geocoderControl } from "./geocoderControl.js";
+import { maplibregl, turf } from "./libraries.js";
+import { mapEvents } from "./mapEvents.js";
+import { keepMapCurrent } from "./mapUpdates.js";
+import { findCounty, findCountyBoundary } from "./nominatim.js";
+import { clearNotice, showNotice } from "./notice.js";
 
-// The maplibregl variable is provided by the maplibre-gl script loaded in index.html
 const map = new maplibregl.Map(mapConfig);
+// Only the latest request for a view can move the map or show its failure.
+let latestView = 0;
+let locationView = 0;
 
-// Handle the 'home' event to define behavior
-map.on("home", () => {
-    console.log("Home button clicked");
-    home(config.usBounds);
-});
-
-function home(bounds) {
-    map.fitBounds(bounds, {
-        padding: 10,
-        maxZoom: 4, // Fit the entire US within this zoom level
-        duration: 1000,
-    });
+function showUnitedStates() {
+  latestView += 1;
+  map.fitBounds(config.usBounds, {
+    padding: 10,
+    maxZoom: 4, // Fit the entire US within this zoom level
+    duration: 1000,
+  });
 }
 
-// Initialize NavigationControl control
-const navigateControl = new maplibregl.NavigationControl({
-    visualizePitch: true,
-    showZoom: true,
-    showCompass: false,
-});
-
-map.on("geolocationError", (e) => {
-    console.error("Error obtaining location:", e.error);
-});
-
-geolocationControl.on("geolocationSuccess", async ({ coords }) => {
-    try {
-        const reverse = await requestNominatim("reverse", {
-            format: "geojson",
-            lat: coords.latitude,
-            lon: coords.longitude,
-            polygon_geojson: "0",
-        });
-        const address = reverse.features?.[0]?.properties?.address;
-        if (!address?.county || !address.state) return;
-
-        const boundary = await requestNominatim("search", {
-            format: "geojson",
-            county: address.county,
-            state: address.state,
-            polygon_geojson: "1",
-            limit: "1",
-        });
-        const geometry = boundary.features?.[0]?.geometry;
-        if (geometry) {
-            map.fitBounds(turf.bbox(geometry), {
-                padding: 20,
-                maxZoom: 12,
-                duration: 1000,
-            });
-        }
-    } catch (error) {
-        console.error("County lookup failed:", error);
+/** @param {import("./mapEvents.js").LocatedEvent} event */
+async function showCounty({ coords }) {
+  const view = locationView;
+  if (view !== latestView) return;
+  try {
+    const county = await findCounty(coords);
+    const boundary = county && (await findCountyBoundary(county));
+    if (view !== latestView) return;
+    if (!boundary) {
+      showNotice("location", "No county was found at your location.");
+      return;
     }
-});
-
-// Update zoom level display
-function updateZoomLevel() {
-    document.getElementById('zoom-level').textContent = `Zoom Level: ${map.getZoom()}`;
+    const [west, south, east, north] = turf.bbox(boundary);
+    map.fitBounds([west, south, east, north], { padding: 20, maxZoom: 12, duration: 1000 });
+  } catch (error) {
+    if (view !== latestView) return;
+    console.error("County lookup failed:", error);
+    showNotice("location", "The search for your county failed. Try again later.");
+  }
 }
 
-map.on('zoomend', updateZoomLevel);
+function updateZoomLevel() {
+  const zoomLevel = /** @type {HTMLElement} */ (document.getElementById("zoom-level"));
+  zoomLevel.textContent = `Zoom Level: ${map.getZoom()}`;
+}
+
+map.on(mapEvents.home, showUnitedStates);
+map.on(mapEvents.locating, () => {
+  latestView += 1;
+  locationView = latestView;
+  clearNotice("location");
+});
+geocoderControl.on("result", () => {
+  latestView += 1;
+});
+// The Enter key moves the map to all results without a selected one.
+geocoderControl.on("results", ({ features }) => {
+  if (features?.length) latestView += 1;
+});
+map.on(mapEvents.located, showCounty);
+map.on(mapEvents.locationFailed, (/** @type {import("./mapEvents.js").LocationFailedEvent} */ { message }) => {
+  if (locationView === latestView) showNotice("location", message);
+});
+map.on("zoomend", updateZoomLevel);
 updateZoomLevel();
+keepMapCurrent(map, mapConfig.style);
 
 map.on("load", () => {
-    // Add top-left custom controls (Home, Geolocate, Search)
-    map.addControl(homeControl, "top-left");
-    // Add GeolocationControl to the map
-    map.addControl(geolocationControl, "top-left");
-    // Add the Navigation Control for zooming on the top-right
-    map.addControl(navigateControl, "top-right");
-    map.addControl(geocoderControl, "top-right");
-
-    home(config.usBounds);
-});
-
-// Handle map errors
-map.on("error", (e) => {
-    console.error("Map error: ", e.error);
+  map.addControl(homeControl, "top-left");
+  map.addControl(geolocationControl, "top-left");
+  map.addControl(
+    new maplibregl.NavigationControl({ visualizePitch: true, showZoom: true, showCompass: false }),
+    "top-right",
+  );
+  map.addControl(geocoderControl, "top-right");
+  showUnitedStates();
 });

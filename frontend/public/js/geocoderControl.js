@@ -1,48 +1,34 @@
-import { requestNominatim } from "./nominatim.js";
+// @ts-check
+import { MaplibreGeocoder, maplibregl } from "./libraries.js";
+import { searchPlaces } from "./nominatim.js";
 
-const geocoderConfig = {
+/** @typedef {import("@maplibre/maplibre-gl-geocoder").MaplibreGeocoderApi} MaplibreGeocoderApi */
+
+/** @type {Pick<MaplibreGeocoderApi, "forwardGeocode">} */
+const geocoderApi = {
+  // The control shows a failed search as an error and an empty list as no results.
   forwardGeocode: async ({ query }) => {
-    const features = [];
-    try {
-      const geojson = await requestNominatim("search", {
-        q: query,
-        format: "geojson",
-        polygon_geojson: "1",
-        addressdetails: "1",
-        limit: "5",
-      });
-
-      for (const feature of geojson.features ?? []) {
-        const bounds = Array.isArray(feature?.bbox) ? feature.bbox : [];
-        const [west, south, east, north] = bounds;
-        const point = feature?.geometry?.type === "Point" ? feature.geometry.coordinates : null;
-        const center = [west, south, east, north].every(Number.isFinite)
-          ? [(west + east) / 2, (south + north) / 2]
-          : Array.isArray(point) && point.slice(0, 2);
-        const name = feature?.properties?.display_name;
-        if (!center || center.length !== 2 || !center.every(Number.isFinite) || !name) {
-          continue;
-        }
-
-        features.push({
-          type: "Feature",
-          geometry: { type: "Point", coordinates: center },
-          place_name: name,
-          properties: feature.properties,
-          text: name,
-          place_type: ["place"],
-          center,
-        });
-      }
-    } catch (error) {
-      console.error("Place search failed:", error);
-    }
-
-    return { features };
+    const places = await searchPlaces(String(query));
+    return {
+      type: "FeatureCollection",
+      features: places.map(({ name, center, properties }) => ({
+        id: name,
+        type: "Feature",
+        geometry: { type: "Point", coordinates: center },
+        place_name: name,
+        properties,
+        text: name,
+        place_type: ["place"],
+        center,
+      })),
+    };
   },
 };
 
-export const geocoderControl = new MaplibreGeocoder(geocoderConfig, {
+// The control calls the missing reverseGeocode only when an option turns it on.
+const completeApi = /** @type {MaplibreGeocoderApi} */ (/** @type {unknown} */ (geocoderApi));
+
+export const geocoderControl = new MaplibreGeocoder(completeApi, {
   maplibregl,
   minLength: 3,
   limit: 5,
@@ -51,4 +37,17 @@ export const geocoderControl = new MaplibreGeocoder(geocoderConfig, {
   placeholder: "Search for a place",
   zoom: 12,
   enableEventLogging: false,
+});
+
+/** @type {WeakSet<object>} */
+const reportedErrors = new WeakSet();
+
+geocoderControl.on("error", ({ error }) => {
+  console.error("Place search failed:", error);
+  reportedErrors.add(error);
+});
+
+// The control also leaves each failed search as an unhandled rejection.
+window.addEventListener("unhandledrejection", (event) => {
+  if (reportedErrors.has(event.reason)) event.preventDefault();
 });

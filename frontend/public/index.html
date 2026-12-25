@@ -8,7 +8,7 @@
     <!-- Link to external styles -->
     <link rel="stylesheet" href="css/styles.css" />
 
-    <!-- All libraries and their styles are externalized because JS development is stupid -->
+    <!-- The browser libraries come from public CDNs. frontend/package.json has the same versions. -->
 
     <!-- Load MapLibre GL CSS and JS -->
     <link
@@ -24,7 +24,7 @@
     />
     <script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-geocoder@1.7.0/dist/maplibre-gl-geocoder.min.js"></script>
 
-    <script src="https://unpkg.com/@turf/turf/turf.min.js"></script>
+    <script src="https://unpkg.com/@turf/turf@7.5.1/turf.min.js"></script>
 
     <!-- Font Awesome -->
     <link
@@ -42,8 +42,8 @@
 
   <body>
     <div id="map"></div>
+    <p id="notice" role="alert" hidden></p>
     <div id="zoom-level">Zoom Level: 0</div>
-
 
     <!-- Load app.js as a module -->
     <script defer type="module" src="js/app.js"></script>

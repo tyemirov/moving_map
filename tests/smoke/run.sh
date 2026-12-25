@@ -31,7 +31,6 @@ if is_selected startup || is_selected map; then
 fi
 if is_selected map; then
     npm ci --prefix "$root/frontend"
-    npm run build --prefix "$root/frontend"
     (cd -- "$root/frontend" && npx --no-install playwright install --only-shell chromium)
 fi
 

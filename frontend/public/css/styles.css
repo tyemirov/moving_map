@@ -41,6 +41,27 @@ html, body {
     color: #333;
 }
 
+/* Failures that the user needs to know about */
+#notice {
+    position: fixed;
+    bottom: 30px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: 90%;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 10px 14px;
+    background-color: #7a1f1f;
+    color: white;
+    border-radius: 4px;
+    font: 14px/1.4 sans-serif;
+    z-index: 1;
+}
+
+#notice[hidden] {
+    display: none;
+}
+
 #zoom-level {
     position: fixed;   /* Positions the element relative to the viewport */
     bottom: 0;         /* Anchors it to the bottom */

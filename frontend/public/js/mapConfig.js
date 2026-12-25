@@ -1,3 +1,5 @@
+// @ts-check
+
 // Define common paths to avoid repetition
 const vectorServer = new URL("/pg_tileserv/", window.location.origin).href;
 const fontServer = new URL("/tileserver/", window.location.origin).href;
@@ -18,6 +20,10 @@ const sourceLayers = {
 };
 
 // Function to build tile URLs dynamically
+/**
+ * @param {string} sourceName
+ * @param {string} props
+ */
 const buildTileUrl = (sourceName, props) =>
   `${vectorServer}${sourceName}/{z}/{x}/{y}.pbf${props}`;
 
@@ -50,14 +56,17 @@ export const config = {
   },
   sourceNames, // Add source names to the config for later use
   sourceLayers, // Add source layers to the config for later use
-  usCenter: [-98.5, 39.5],
-  usBounds: [
+  usCenter: /** @type {[number, number]} */ ([-98.5, 39.5]),
+  usBounds: /** @type {[[number, number], [number, number]]} */ ([
     [-125.0, 24.396308], // Southwest
     [-66.93457, 49.384358], // Northeast
-  ],
+  ]),
 };
 
-// Map initialization configuration
+/**
+ * Map initialization configuration.
+ * @satisfies {import("maplibre-gl").MapOptions}
+ */
 export const mapConfig = {
   container: "map",
   style: {
