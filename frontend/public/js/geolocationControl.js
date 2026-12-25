@@ -35,6 +35,7 @@ class GeolocationControl {
  * @param {HTMLButtonElement} button
  */
 function locate(map, button) {
+  map.fire(mapEvents.locating);
   if (!navigator.geolocation) {
     map.fire(mapEvents.locationFailed, { message: NOT_SUPPORTED });
     return;

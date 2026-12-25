@@ -27,6 +27,7 @@ export class FakeMap {
     this.controls = [];
     this.zoom = 5;
     this.reloadedSources = [];
+    this.reloadedGlyphs = [];
   }
 
   getSource(sourceId) {
@@ -52,6 +53,10 @@ export class FakeMap {
 
   addLayer({ id }, layerAbove) {
     this.layers.splice(layerAbove ? this.layers.indexOf(layerAbove) : this.layers.length, 0, id);
+  }
+
+  setGlyphs(glyphs) {
+    this.reloadedGlyphs.push(glyphs);
   }
 
   getCenter() {
@@ -106,7 +111,7 @@ export function installBrowser({ serviceOrigin = "/" } = {}) {
   const globals = {
     window: page,
     document: view,
-    navigator: { geolocation: browser.geolocation, onLine: true },
+    navigator: { geolocation: browser.geolocation },
     maplibregl: {
       Map: class extends FakeMap {
         constructor(options) {

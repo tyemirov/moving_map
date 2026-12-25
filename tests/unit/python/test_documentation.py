@@ -37,4 +37,5 @@ def test_no_tracked_file_names_a_machine():
         ["git", "grep", "-nIE", names, "--", "README.md", "Makefile", "data", "frontend", "images", "tests"],
         cwd=REPOSITORY, capture_output=True, text=True,
     )
-    assert result.stdout == ""
+    # Git returns 1 when it finds nothing, and a higher number when the search fails.
+    assert (result.returncode, result.stdout) == (1, "")

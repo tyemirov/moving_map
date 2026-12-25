@@ -3,6 +3,7 @@
 /** Events that the controls send through the map. */
 export const mapEvents = Object.freeze({
   home: "home",
+  locating: "geolocationStart",
   located: "geolocationSuccess",
   locationFailed: "geolocationError",
 });
