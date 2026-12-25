@@ -5,7 +5,7 @@ smoke_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 root=$(cd -- "$smoke_dir/../.." && pwd)
 
 # Run the named tests, or the complete suite when no name is given.
-available_tests=(imports refresh migrations map)
+available_tests=(imports refresh migrations startup map)
 selected_tests=("$@")
 if (( $# == 0 )); then
     selected_tests=("${available_tests[@]}")
@@ -17,7 +17,7 @@ is_selected() {
 
 for test_name in "${selected_tests[@]}"; do
     case "$test_name" in
-        imports|refresh|migrations|map) ;;
+        imports|refresh|migrations|startup|map) ;;
         *)
             printf 'Unknown integration test: %s\nAvailable tests: %s\n' "$test_name" "${available_tests[*]}" >&2
             exit 2
@@ -26,8 +26,10 @@ for test_name in "${selected_tests[@]}"; do
 done
 printf 'Integration tests: %s\n' "${selected_tests[*]}"
 
-if is_selected map; then
+if is_selected startup || is_selected map; then
     git -C "$root" submodule update --init images/CrunchyData/pg_tileserv
+fi
+if is_selected map; then
     npm ci --prefix "$root/frontend"
     npm run build --prefix "$root/frontend"
     (cd -- "$root/frontend" && npx --no-install playwright install --only-shell chromium)
@@ -83,18 +85,24 @@ if is_selected map; then
     compose build
     compose up -d --no-build --wait --wait-timeout 120 timescale nominatim
 else
-    compose build timescale
+    images=(timescale)
+    if is_selected startup; then images+=(pg_tileserv); fi
+    compose build "${images[@]}"
     compose up -d --no-build --wait --wait-timeout 120 timescale
 fi
 
 database_tests=()
 for test_name in "${selected_tests[@]}"; do
-    if [[ "$test_name" != map ]]; then
+    if [[ "$test_name" != map && "$test_name" != startup ]]; then
         database_tests+=("$smoke_dir/test_$test_name.py")
     fi
 done
 if (( ${#database_tests[@]} > 0 )); then
     "$python" -m pytest -c "$smoke_dir/pytest.ini" "${database_tests[@]}"
+fi
+# This test restarts the database, which then listens on another port. It runs after the others.
+if is_selected startup; then
+    "$python" -m pytest -c "$smoke_dir/pytest.ini" "$smoke_dir/test_startup.py"
 fi
 if ! is_selected map; then
     exit 0

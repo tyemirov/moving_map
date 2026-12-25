@@ -1,5 +1,8 @@
+# Base image: alpine 3.21. The build stage uses golang 1.24.2.
+# Source: the pg_tileserv submodule. VERSION names its release and source date.
+# Compose builds this image as moving-map/pg-tileserv. No registry holds it.
 FROM golang:1.24.2-alpine AS build
-ARG VERSION=cc7f57f
+ARG VERSION
 ENV GOTOOLCHAIN=local
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -12,6 +15,5 @@ RUN apk --no-cache add ca-certificates
 WORKDIR /app
 COPY --from=build /pg_tileserv /app/pg_tileserv
 COPY --from=build /src/assets /app/assets
-USER 1001
 EXPOSE 7800
 ENTRYPOINT ["/app/pg_tileserv"]

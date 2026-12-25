@@ -66,6 +66,8 @@ make test-integration TESTS="imports refresh"
 - `imports` checks the ZIP code and sales tax loaders and their rollback.
 - `refresh` checks the map data refresh, damaged releases, and simultaneous use.
 - `migrations` checks the preparation of empty and existing databases.
+- `startup` checks that each service starts alone and that a stopped service affects
+  only its own route.
 - `map` checks the HTTPS map, tiles, and geocoding in Chromium before and after a
   stack restart. It also installs the frontend packages and Chromium.
 

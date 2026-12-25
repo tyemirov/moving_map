@@ -41,7 +41,7 @@ def run_suite(tmp_path):
 
 def test_the_complete_suite_runs_without_a_name(run_suite):
     result, _ = run_suite(failing_command="compose")
-    assert "Integration tests: imports refresh migrations map\n" in result.stdout
+    assert "Integration tests: imports refresh migrations startup map\n" in result.stdout
 
 
 @pytest.mark.parametrize("arguments", [[], ["TESTS=refresh"]])
@@ -73,7 +73,7 @@ def test_an_unknown_name_stops_the_suite_before_any_work(run_suite):
     result, calls = run_suite("refresh", "unknown")
     assert result.returncode == 2
     assert "Unknown integration test: unknown" in result.stderr
-    assert "imports refresh migrations map" in result.stderr
+    assert "imports refresh migrations startup map" in result.stderr
     assert calls == []
 
 
@@ -85,6 +85,16 @@ def test_a_database_test_starts_only_the_database(run_suite, name):
     assert service_calls(calls, "build") == [["timescale"]]
     assert [arguments[-1] for arguments in service_calls(calls, "up -d")] == ["timescale"]
     assert not any(call.startswith(("git ", "npm ", "npx ")) for call in calls)
+
+
+def test_the_startup_test_follows_the_other_database_tests(run_suite):
+    _, calls = run_suite("startup", "refresh")
+    assert [call[-1] for call in python_calls(calls)] == [
+        str(SUITE.parent / "test_refresh.py"), str(SUITE.parent / "test_startup.py"),
+    ]
+    assert service_calls(calls, "build") == [["timescale", "pg_tileserv"]]
+    assert any(call.startswith("git ") for call in calls)
+    assert not any(call.startswith(("npm ", "npx ")) for call in calls)
 
 
 @pytest.mark.parametrize("names", [(), ("map",), ("refresh", "map")])
