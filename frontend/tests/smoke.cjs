@@ -48,7 +48,7 @@ async function loadMap(page) {
         [mapLibre + 'maplibre-gl.css', 'maplibre-gl/dist/maplibre-gl.css'],
         [geocoder + 'maplibre-gl-geocoder.min.js', '@maplibre/maplibre-gl-geocoder/dist/maplibre-gl-geocoder.js'],
         [geocoder + 'maplibre-gl-geocoder.css', '@maplibre/maplibre-gl-geocoder/dist/maplibre-gl-geocoder.css'],
-        ['https://unpkg.com/@turf/turf/turf.min.js', '@turf/turf/turf.min.js'],
+        ['https://unpkg.com/@turf/turf@7.5.1/turf.min.js', '@turf/turf/turf.min.js'],
     ]);
     // Load the actual map libraries from the lockfile and use an offline basemap.
     await page.route(url => url.origin !== origin, route => {
@@ -79,7 +79,7 @@ async function waitForZoom(page, min, max) {
 }
 
 async function home(page) {
-    await page.locator('button:has(.fa-home)').click();
+    await page.getByRole('button', { name: 'Show the United States' }).click();
     await waitForZoom(page, 0, 4.01);
 }
 
@@ -158,6 +158,59 @@ async function checkGeocodingEdgeCases(page) {
     console.log('Chromium handled reserved characters, a missing bounding box, and an empty reverse response.');
 }
 
+async function checkSearchFailure(page) {
+    const answers = [
+        [{ status: 502, body: 'unavailable' }, 'There was an error reaching the server'],
+        [{ json: { type: 'FeatureCollection', features: [] } }, 'No results found'],
+    ];
+    const input = page.getByPlaceholder('Search for a place');
+    for (const [answer, message] of answers) {
+        await page.route('**/nominatim/search?**', route => route.fulfill(answer), { times: 1 });
+        await input.fill(message);
+        await input.press('Enter');
+        await page.getByText(message, { exact: true }).waitFor();
+    }
+}
+
+async function checkLocationFailure(page) {
+    await page.getByRole('button', { name: 'Use my location' }).click();
+    const alert = page.getByRole('alert').filter({ hasText: 'Allow this page to use your location' });
+    await alert.waitFor();
+}
+
+async function checkMapUpdates(page) {
+    const isCountyTile = result => result.url().includes('/pg_tileserv/public.us_counties/') && result.status() === 200;
+    const failure = page.getByText('Part of the map did not load.');
+    // The first view of the United States is below the lowest zoom level of the layers.
+    await page.getByRole('button', { name: 'Zoom in' }).click();
+    await waitForZoom(page, 4.1, 13);
+
+    await page.context().setOffline(true);
+    await page.route('**/pg_tileserv/public.us_counties/**', route => route.abort());
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await failure.waitFor();
+    await page.unroute('**/pg_tileserv/public.us_counties/**');
+    await Promise.all([page.waitForResponse(isCountyTile), page.context().setOffline(false)]);
+    await failure.waitFor({ state: 'hidden' });
+
+    await Promise.all([
+        page.waitForResponse(isCountyTile),
+        page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))),
+    ]);
+}
+
+async function checkFailures(browser) {
+    // Without the geolocation permission, Chromium refuses the location.
+    const page = await browser.newPage({ ignoreHTTPSErrors: true, viewport: { width: 1100, height: 750 } });
+    page.setDefaultTimeout(25_000);
+    await loadMap(page);
+    await checkSearchFailure(page);
+    await checkLocationFailure(page);
+    await checkMapUpdates(page);
+    await page.close();
+    console.log('Chromium showed search and location failures and loaded the map again after a reconnection and a return.');
+}
+
 async function main() {
     await checkTiles();
     const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -179,6 +232,7 @@ async function main() {
         await checkBrowser(page);
         await checkGeocodingEdgeCases(page);
         assert.deepEqual(errors, []);
+        await checkFailures(browser);
     } finally {
         await browser.close();
     }

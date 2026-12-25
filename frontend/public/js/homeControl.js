@@ -1,24 +1,26 @@
-// Create and Add Home Button with a Font Awesome Home Icon
-class HomeControl {
-    onAdd(map) {
-        this.map = map;
-        this._container = document.createElement('div');
-        this._container.className = 'maplibregl-ctrl maplibregl-ctrl-group';
-        this._container.innerHTML = `
-        <button class="maplibre-gl-home">
-            <i class="fas fa-home"></i>
-        </button>`;
-        this._container.querySelector('button').onclick = () => {
-            this.map.fire('home'); // Emit 'home' event when clicked
-        };
-        return this._container;
-    }
+// @ts-check
+import { mapEvents } from "./mapEvents.js";
 
-    onRemove() {
-        this._container.parentNode.removeChild(this._container);
-        this.map = undefined;
-    }
+/** A button that returns to the whole United States. */
+class HomeControl {
+  /** @param {import("maplibre-gl").Map} map */
+  onAdd(map) {
+    this.container = document.createElement("div");
+    this.container.className = "maplibregl-ctrl maplibregl-ctrl-group";
+    this.container.innerHTML = `
+      <button type="button" class="maplibre-gl-home" aria-label="Show the United States">
+        <i class="fas fa-home" aria-hidden="true"></i>
+      </button>`;
+    const button = /** @type {HTMLButtonElement} */ (this.container.querySelector("button"));
+    button.onclick = () => {
+      map.fire(mapEvents.home);
+    };
+    return this.container;
+  }
+
+  onRemove() {
+    this.container?.parentNode?.removeChild(this.container);
+  }
 }
 
-// Initialize HomeControl control
 export const homeControl = new HomeControl();

@@ -8,6 +8,20 @@ Format: `- [ ] [B042] (P1) {I007} Title`
 
 ## BugFixes
 
+- [ ] [B001] (P1) Show a basemap without the API key watermark
+  Observed December 24, 2026: each basemap tile from CARTO shows the text "API KEY REQUIRED" instead of streets and places. The result is the same with and without a referring page.
+
+  Expected:
+  The map shows its basemap.
+
+  Requirements:
+  - Select a basemap: a CARTO API key, or another provider. This is the owner's decision, because it can need an account or a payment.
+  - Keep an account key that must stay private out of the browser and the repository.
+
+  Validation:
+  - A basemap tile for the United States has map content.
+  - The integration test `map` passes.
+
 ## Improvements
 
 - [ ] [I009] (P0) Make Moving Map compliant with MPR Lab governance
@@ -117,7 +131,7 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   Validation:
   - Unit tests cover valid, invalid, and skipped station rows.
 
-- [ ] [I007] (P1) {I001} Bring the frontend in line with the browser guide
+- [x] [I007] (P1) {I001} Bring the frontend in line with the browser guide
   Goal:
   Show failures to users and keep displayed data current.
 

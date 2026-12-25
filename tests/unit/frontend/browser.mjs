@@ -1,6 +1,21 @@
 // @ts-check
 // Browser and map library doubles for the frontend modules.
 
+/** Keep the handlers of window and document events, so that a test can cause an event. */
+class FakeEventTarget {
+  constructor() {
+    this.listeners = new Map();
+  }
+
+  addEventListener(eventName, listener) {
+    this.listeners.set(eventName, listener);
+  }
+
+  cause(eventName) {
+    this.listeners.get(eventName)();
+  }
+}
+
 /** Record map activity and deliver events to registered handlers. */
 export class FakeMap {
   constructor() {
@@ -9,6 +24,11 @@ export class FakeMap {
     this.fittedBounds = [];
     this.controls = [];
     this.zoom = 5;
+    this.reloadedSources = [];
+  }
+
+  getSource(sourceId) {
+    return { tiles: [sourceId], setTiles: () => this.reloadedSources.push(sourceId) };
   }
 
   on(eventName, handler) {
@@ -46,10 +66,18 @@ function createElement() {
 
 /** Install the globals that index.html supplies. */
 export function installBrowser() {
-  const browser = { map: null, zoomLabel: { textContent: "" }, geocoderOptions: null, geolocation: {} };
+  const elements = { "zoom-level": { textContent: "" }, notice: { textContent: "", hidden: true } };
+  const page = Object.assign(new FakeEventTarget(), { location: { origin: "https://map.test" } });
+  const view = Object.assign(new FakeEventTarget(), {
+    createElement, getElementById: (id) => elements[id], visibilityState: "visible",
+  });
+  const browser = {
+    map: null, page, view, zoomLabel: elements["zoom-level"], notice: elements.notice, geocoderOptions: null,
+    geocoderHandlers: new Map(), geolocation: {},
+  };
   const globals = {
-    window: { location: { origin: "https://map.test" } },
-    document: { createElement, getElementById: () => browser.zoomLabel },
+    window: page,
+    document: view,
     navigator: { geolocation: browser.geolocation },
     maplibregl: {
       Map: class extends FakeMap {
@@ -64,6 +92,10 @@ export function installBrowser() {
     MaplibreGeocoder: class {
       constructor(options) {
         browser.geocoderOptions = options;
+      }
+
+      on(eventName, handler) {
+        browser.geocoderHandlers.set(eventName, handler);
       }
     },
     turf: { bbox: (geometry) => geometry.bounds },
@@ -80,7 +112,7 @@ export function stubFetch(testContext, answers) {
   testContext.mock.method(globalThis, "fetch", async (url) => {
     requests.push(new URL(url));
     const answer = answers[new URL(url).pathname.split("/").at(-1)];
-    return { ok: answer.status === undefined, status: answer.status ?? 200, json: async () => answer };
+    return { ok: answer.status === undefined, status: answer.status ?? 200, json: async () => JSON.parse(answer.text ?? JSON.stringify(answer)) };
   });
   return requests;
 }
