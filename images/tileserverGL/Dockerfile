@@ -1,5 +1,6 @@
 # Base image: maptiler/tileserver-gl v5.7.0. The font stage uses node 22.
-# Compose builds this image as moving-map/tileserver. No registry holds it.
+# Compose builds this image as moving-map/tileserver.
+# FWD publishes it as ghcr.io/tyemirov/moving-map-tileserver.
 FROM node:22-bookworm AS font-conversion
 
 # Install fontnik for TTF to PBF conversion

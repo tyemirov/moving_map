@@ -2,11 +2,9 @@ PYTHON ?= python3
 ENVIRONMENT := .venv
 ENVIRONMENT_PYTHON := $(ENVIRONMENT)/bin/python
 REQUIREMENTS := requirements.txt tests/unit/requirements.txt
-# A dry run executes each recipe that names the MAKE variable. This name keeps
-# "make --dry-run up" from starting the services.
-INSTALL = $(MAKE) --no-print-directory install
+FWD_EXECUTABLE ?= fwd
 
-.PHONY: install test test-python test-frontend test-integration ci up down
+.PHONY: install test test-python test-frontend test-integration ci up down deploy
 
 # Python libraries for the data commands and the tests.
 install: $(ENVIRONMENT)/.installed
@@ -34,16 +32,12 @@ test-integration: $(ENVIRONMENT)/.installed
 ci: override TESTS :=
 ci: test test-integration
 
-# The map tables are prepared before pg_tileserv reads them. After a failure, the
-# other services still start, and the command reports the failure at the end.
 up:
-	git submodule update --init images/CrunchyData/pg_tileserv
-	status=0; \
-	bash images/start.sh --build --wait timescale && \
-		$(INSTALL) && \
-		$(ENVIRONMENT_PYTHON) data/refresh.py prepare || status=$$?; \
-	bash images/start.sh --build --wait || status=$$?; \
-	exit $$status
+	bash images/start.sh
 
 down:
 	bash images/stop.sh
+
+# Full delivery: complete CI, release, publication, and deployment.
+deploy:
+	"$(FWD_EXECUTABLE)" deploy --app-root "$(CURDIR)"

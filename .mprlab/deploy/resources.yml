@@ -1,0 +1,347 @@
+mprlab_resources:
+  owner: moving-map
+  release:
+    scheme: calver
+  environment:
+    source: .mprlab/deploy/.env
+    private_inputs:
+      - id: postgres-database
+        variable: POSTGRES_DB
+      - id: postgres-user
+        variable: POSTGRES_USER
+      - id: postgres-password
+        variable: POSTGRES_PASSWORD
+      - id: deploy-sudo-password-tutosh
+        variable: DEPLOY_SUDO_PASSWORD_TUTOSH
+  lifecycle:
+    ci:
+      enabled: true
+      command: [make, ci]
+    defaults:
+      timeouts:
+        request: 30s
+      polling:
+        initial: 1s
+        increment: 1s
+        multiplier: 2
+        maximum: 30s
+        attempt_limit: 60
+    operations:
+      - name: ci
+        polling: {}
+      - name: app-plan-release
+        polling: {}
+      - name: app-plan-publish
+        polling: {}
+      - name: app-plan-deploy
+        polling: {}
+      - name: app-release
+        polling: {}
+      - name: app-publish
+        polling: {}
+      - name: app-deploy
+        polling: {}
+  artifacts:
+    container_images:
+      - id: timescale-image
+        build:
+          context: images/timescale
+          dockerfile: images/timescale/Dockerfile.postgis.16
+          platforms: [linux/amd64]
+      - id: pg-tileserv-image
+        build:
+          context: .
+          dockerfile: images/pg_tileserv.Dockerfile
+          target: deployed
+          platforms: [linux/amd64]
+      - id: tileserver-image
+        build:
+          context: images/tileserverGL
+          dockerfile: images/tileserverGL/Dockerfile
+          platforms: [linux/amd64]
+      - id: nominatim-image
+        build:
+          context: images/geocoder
+          dockerfile: images/geocoder/Dockerfile
+          target: deployed
+          platforms: [linux/amd64]
+    imported_images:
+      - id: nginx-image
+        existing:
+          repository: docker.io/library/nginx
+          version: 1.27-alpine
+    web_bundles:
+      - id: website
+        format: directory
+        source:
+          kind: container
+          context: frontend
+          dockerfile: frontend/Dockerfile
+          target: pages
+  resources:
+    ghcr:
+      repositories:
+        - id: timescale
+          existing:
+            repository: ghcr.io/tyemirov/moving-map-timescale
+        - id: pg-tileserv
+          existing:
+            repository: ghcr.io/tyemirov/moving-map-pg-tileserv
+        - id: tileserver
+          existing:
+            repository: ghcr.io/tyemirov/moving-map-tileserver
+        - id: nominatim
+          existing:
+            repository: ghcr.io/tyemirov/moving-map-nominatim
+  targets:
+    access:
+      hosts:
+        - host: tutosh
+          elevation_password:
+            input: deploy-sudo-password-tutosh
+    docker_compose:
+      projects:
+        - id: map-services
+          # The local stack can use the same database files. Two PostgreSQL servers on one
+          # directory damage it, so the deployment removes the local containers first. FWD cannot
+          # name the local pg_tileserv container, which holds no data.
+          retired_services:
+            - project: moving-map
+              service: nginx
+            - project: moving-map
+              service: tileserver
+            - project: moving-map
+              service: nominatim
+            - project: moving-map
+              service: timescale
+          volumes:
+            - id: database
+              name: moving-map-database
+              retention: retain
+            - id: tile-release
+              name: moving-map-tile-release
+              retention: retain
+            - id: geocoder-database
+              name: moving-map-geocoder-database
+              retention: retain
+            - id: geocoder-flatnode
+              name: moving-map-geocoder-flatnode
+              retention: retain
+          services:
+            - id: timescale
+              image:
+                artifact: timescale-image
+                registry: timescale
+                binding: timescale
+              placement:
+                group: computercat
+                cardinality: one
+              # A deployed container has only 64 MB of shared memory, so parallel queries use files.
+              command:
+                - postgres
+                - -c
+                - config_file=/etc/postgresql/moving-map.conf
+                - -c
+                - dynamic_shared_memory_type=mmap
+              environment:
+                - name: POSTGRES_DB
+                  input: postgres-database
+                - name: POSTGRES_USER
+                  input: postgres-user
+                - name: POSTGRES_PASSWORD
+                  input: postgres-password
+              assets:
+                - source: images/timescale/postgresql.timescale.conf
+                  target: /etc/postgresql/moving-map.conf
+              mounts:
+                - volume: database
+                  target: /var/lib/postgresql/data
+            # Applies the pending migrations before it serves the layers. After a failed migration
+            # it answers each request with the cause, which stops the deployment.
+            - id: pg-tileserv
+              image:
+                artifact: pg-tileserv-image
+                registry: pg-tileserv
+                binding: pg-tileserv
+              placement:
+                group: computercat
+                cardinality: one
+              depends_on: [timescale]
+              environment:
+                - name: POSTGRES_HOST
+                  value: timescale
+                - name: POSTGRES_DB
+                  input: postgres-database
+                - name: POSTGRES_USER
+                  input: postgres-user
+                - name: POSTGRES_PASSWORD
+                  input: postgres-password
+              ports:
+                - container_port: 7800
+              endpoints:
+                - id: http
+                  name: moving-map.layers
+                  version: 1
+                  endpoint:
+                    scope: same_host
+                    scheme: http
+                    alias: moving-map-layers
+                    port: 7800
+                  health:
+                    protocol: http
+                    path: /index.json
+                    expected_status: 200
+              readiness:
+                endpoint: http
+            - id: tileserver
+              image:
+                artifact: tileserver-image
+                registry: tileserver
+                binding: tileserver
+              placement:
+                group: computercat
+                cardinality: one
+              command: [--config, /data/config.json]
+              mounts:
+                - volume: tile-release
+                  target: /data
+                  read_only: true
+              ports:
+                - container_port: 8080
+              endpoints:
+                - id: http
+                  name: moving-map.tile-archives
+                  version: 1
+                  endpoint:
+                    scope: same_host
+                    scheme: http
+                    alias: moving-map-tile-archives
+                    port: 8080
+                  health:
+                    protocol: http
+                    path: /health
+                    expected_status: 200
+              readiness:
+                endpoint: http
+            - id: nominatim
+              image:
+                artifact: nominatim-image
+                registry: nominatim
+                binding: nominatim
+              placement:
+                group: computercat
+                cardinality: one
+              environment:
+                # The stock image needs an extract address, although the container never imports one.
+                - name: PBF_URL
+                  value: https://download.geofabrik.de/north-america-latest.osm.pbf
+                - name: IMPORT_TIGER_ADDRESSES
+                  value: "true"
+              mounts:
+                - volume: geocoder-database
+                  target: /var/lib/postgresql/14/main
+                - volume: geocoder-flatnode
+                  target: /nominatim/flatnode
+              ports:
+                - container_port: 8080
+              endpoints:
+                - id: http
+                  name: moving-map.geocoder
+                  version: 1
+                  endpoint:
+                    scope: same_host
+                    scheme: http
+                    alias: moving-map-geocoder
+                    port: 8080
+                  health:
+                    protocol: http
+                    path: /status
+                    expected_status: 200
+              readiness:
+                endpoint: http
+            - id: proxy
+              image:
+                artifact: nginx-image
+              placement:
+                group: computercat
+                cardinality: one
+              assets:
+                - source: images/nginx/nginx.conf
+                  target: /etc/nginx/nginx.conf
+                - source: images/nginx/services.conf
+                  target: /etc/nginx/server.conf
+                - source: images/nginx/service-routes.conf
+                  target: /etc/nginx/service-routes.conf
+              ports:
+                - container_port: 8080
+                  host_port: 18086
+                  scope: private_lan
+              endpoints:
+                - id: http
+                  name: moving-map.http
+                  version: 1
+                  endpoint:
+                    scope: private_lan
+                    scheme: http
+                    port: 18086
+                  health:
+                    protocol: http
+                    path: /healthz
+                    expected_status: 200
+                - id: readiness
+                  name: moving-map.readiness
+                  version: 1
+                  endpoint:
+                    scope: same_host
+                    scheme: http
+                    alias: moving-map-proxy
+                    port: 8080
+                  health:
+                    protocol: http
+                    path: /healthz
+                    expected_status: 200
+              readiness:
+                endpoint: readiness
+    github_pages:
+      sites:
+        - id: website
+          snapshot:
+            binding: website
+            artifact: website
+            repository: tyemirov/moving_map
+            branch: gh-pages
+            domain: movingmap.tyemirov.net
+            marker:
+              path: /.mprlab-release.json
+          url: https://movingmap.tyemirov.net/
+    ingress:
+      caddy:
+        routes:
+          - id: map-services-api
+            hostname: movingmap-api.tyemirov.net
+            listener: https
+            tls:
+              mode: automatic
+            handlers:
+              - id: services
+                path_prefix: /
+                upstream: moving-map.http
+                transport:
+                  protocol: http
+                  dial_timeout_seconds: 10
+                  response_header_timeout_seconds: 60
+                  read_timeout_seconds: 60
+            verification:
+              http:
+                - id: layers
+                  protocol: http
+                  url: https://movingmap-api.tyemirov.net/pg_tileserv/index.json
+                  expected_status: 200
+                - id: tile-archives
+                  protocol: http
+                  url: https://movingmap-api.tyemirov.net/tileserver/health
+                  expected_status: 200
+                - id: geocoder
+                  protocol: http
+                  url: https://movingmap-api.tyemirov.net/nominatim/status
+                  expected_status: 200

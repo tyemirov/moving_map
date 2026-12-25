@@ -193,6 +193,55 @@ the [Nominatim update documentation](https://nominatim.org/release-docs/4.4/admi
 `postgres` and `flatnode`. The Nominatim container then needs `SYS_ADMIN` and loop devices
 to mount it.
 
+## Deployment
+
+```sh
+make deploy
+```
+
+`make deploy` runs the complete test suite, releases a calendar version, publishes it, and
+deploys it with `fwd`. GitHub Pages serves the page at `https://movingmap.tyemirov.net`, and
+one host serves the services at `https://movingmap-api.tyemirov.net`. The manifest
+`.mprlab/deploy/resources.yml` declares every part.
+
+The tile service applies the pending migrations before it serves the map layers. If a
+migration fails, the deployment stops, and each request for a database layer gets an error
+that names the cause. The service tries the migration again until it succeeds or a corrected
+release replaces it. The other services continue.
+
+### Before the first deployment
+
+1. Install `fwd`, and add the host group of the manifest to its inventory.
+
+2. Create `.mprlab/deploy/.env` with a value for each variable in the `private_inputs` list of
+   the manifest. The map database must accept these values. Git ignores the file.
+
+3. Stop the local map with `make down` and copy the map database directory. The deployment
+   removes the containers of the local map on its host, and keeps their data. After that, do
+   not run `make up` there with the same directories. Two servers on one database directory
+   damage it.
+
+4. Create the Docker volumes on the host. Each one refers to an existing directory:
+
+   ```sh
+   docker volume create --driver local --opt type=none --opt o=bind \
+       --opt device=/path/to/directory moving-map-database
+   ```
+
+   | Volume | Directory |
+   | --- | --- |
+   | `moving-map-database` | The map database |
+   | `moving-map-tile-release` | A tile release with its `config.json` |
+   | `moving-map-geocoder-database` | A completed Nominatim database |
+   | `moving-map-geocoder-flatnode` | The Nominatim node file |
+
+   For a Btrfs image, mount the image on the host at every start, and use its `postgres` and
+   `flatnode` directories. `fwd` creates a missing volume without data. The map is then
+   empty, and TileServer GL and Nominatim do not start.
+
+5. Point the DNS name of the services at the public entry point of the host. After the first
+   publication, select the `gh-pages` branch in the Pages settings of the repository.
+
 ## Tests
 
 ```sh
@@ -211,6 +260,9 @@ and remove their containers and volumes at the end. Name the tests that a change
 - `migrations` checks the preparation of empty and existing databases.
 - `startup` checks that nginx and pg_tileserv start without the other services, that tiles
   return when the database starts, and that a stopped service affects only its own route.
+- `deployment` starts the services of the deployment manifest. It checks that a pending
+  migration runs before the layers are served, and that a failed migration or an empty
+  geocoder volume stops the deployment.
 - `map` checks the HTTPS map in Chromium, including its failures and updates, before and
   after a restart. It installs the frontend packages and Chromium, which needs its system
   libraries.

@@ -1,5 +1,6 @@
 # Base image: postgis/postgis 16-3.4. The package stage uses node 22.
-# Compose builds this image as moving-map/timescale. No registry holds it.
+# Compose builds this image as moving-map/timescale.
+# FWD publishes it as ghcr.io/tyemirov/moving-map-timescale.
 FROM node:22-bookworm AS timescale-packages
 
 # The recovered database uses TimescaleDB 2.16.1. Use the original signed
