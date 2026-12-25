@@ -179,34 +179,52 @@ async function checkLocationFailure(page) {
 }
 
 async function checkMapUpdates(page) {
-    const isCountyTile = result => result.url().includes('/pg_tileserv/public.us_counties/') && result.status() === 200;
+    const countyTiles = '**/pg_tileserv/public.us_counties/**';
+    const basemapTiles = url => url.hostname.endsWith('.basemaps.cartocdn.com');
+    const isCountyTile = status => result => (
+        result.url().includes('/pg_tileserv/public.us_counties/') && result.status() === status
+    );
     const failure = page.getByText('Part of the map did not load.');
+    const zoomIn = page.getByRole('button', { name: 'Zoom in' });
+    const returnToPage = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     // The first view of the United States is below the lowest zoom level of the layers.
-    await page.getByRole('button', { name: 'Zoom in' }).click();
+    await zoomIn.click();
     await waitForZoom(page, 4.1, 13);
 
-    await page.context().setOffline(true);
-    await page.route('**/pg_tileserv/public.us_counties/**', route => route.abort());
-    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    const refuse = route => route.fulfill({ status: 502, body: 'unavailable' });
+    await page.route(countyTiles, refuse);
+    await page.route(basemapTiles, refuse);
+    await zoomIn.click();
     await failure.waitFor();
-    await page.unroute('**/pg_tileserv/public.us_counties/**');
-    await Promise.all([page.waitForResponse(isCountyTile), page.context().setOffline(false)]);
-    await failure.waitFor({ state: 'hidden' });
+    await Promise.all([page.waitForResponse(isCountyTile(502)), returnToPage()]);
+    await failure.waitFor();
 
-    await Promise.all([
-        page.waitForResponse(isCountyTile),
-        page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))),
-    ]);
+    await page.unroute(countyTiles, refuse);
+    await page.unroute(basemapTiles, refuse);
+    const loadedBasemapTiles = new Set();
+    page.on('response', result => {
+        if (basemapTiles(new URL(result.url())) && result.ok()) loadedBasemapTiles.add(new URL(result.url()).pathname);
+    });
+    await page.context().setOffline(true);
+    await Promise.all([page.waitForResponse(isCountyTile(200)), page.context().setOffline(false)]);
+    await failure.waitFor({ state: 'hidden' });
+    // One request checks the server. More requests show that the failed tiles load again.
+    while (loadedBasemapTiles.size < 2) await page.waitForEvent('response');
+
+    await Promise.all([page.waitForResponse(isCountyTile(200)), returnToPage()]);
 }
 
 async function checkFailures(browser) {
     // Without the geolocation permission, Chromium refuses the location.
     const page = await browser.newPage({ ignoreHTTPSErrors: true, viewport: { width: 1100, height: 750 } });
     page.setDefaultTimeout(25_000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
     await loadMap(page);
     await checkSearchFailure(page);
     await checkLocationFailure(page);
     await checkMapUpdates(page);
+    assert.deepEqual(errors, []);
     await page.close();
     console.log('Chromium showed search and location failures and loaded the map again after a reconnection and a return.');
 }

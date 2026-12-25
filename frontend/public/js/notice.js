@@ -7,7 +7,10 @@ const messages = new Map();
 
 function render() {
   const notice = /** @type {HTMLElement} */ (document.getElementById("notice"));
-  notice.textContent = [...messages.values()].join(" ");
+  const text = [...messages.values()].join(" ");
+  // A screen reader announces each change, also one to the same text.
+  if (notice.textContent === text) return;
+  notice.textContent = text;
   notice.hidden = messages.size === 0;
 }
 

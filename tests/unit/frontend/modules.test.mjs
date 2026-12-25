@@ -47,11 +47,17 @@ test("a search without results is not a failure", async (testContext) => {
   assert.deepEqual((await forwardGeocode({ query: "nowhere" })).features, []);
 });
 
-test("a failed search is logged", (testContext) => {
+test("a failed search is logged once", (testContext) => {
   const log = testContext.mock.method(console, "error", () => {});
   const error = new Error("Nominatim search returned HTTP 503");
   browser.geocoderHandlers.get("error")({ error });
   assert.deepEqual(log.mock.calls[0].arguments, ["Place search failed:", error]);
+  const handled = [error, new Error("Another failure")].map((reason) => {
+    const preventDefault = testContext.mock.fn();
+    browser.page.cause("unhandledrejection", { reason, preventDefault });
+    return preventDefault.mock.callCount() === 1;
+  });
+  assert.deepEqual(handled, [true, false]);
 });
 
 test("search results use the box center or the point, and skip unusable places", async (testContext) => {
@@ -135,6 +141,20 @@ test("a failed county lookup tells the user", async (testContext) => {
   assert.equal(browser.notice.textContent, "The search for your county failed. Try again later.");
 });
 
+for (const [description, answer] of [
+  ["result", { features: [{ properties: { address: { county: "Fixture", state: "Kansas" } } }] }],
+  ["failure", { status: 502 }],
+]) {
+  test(`a later request for a view cancels the ${description} of a county lookup`, async (testContext) => {
+    stubFetch(testContext, { reverse: answer, search: { features: [{ geometry: { coordinates: [], bounds: [0, 0, 1, 1] } }] } });
+    const lookup = map.fire("geolocationSuccess", position);
+    map.fire("home");
+    await lookup;
+    assert.deepEqual(map.fittedBounds.at(-1).bounds, config.usBounds);
+    assert.equal(browser.notice.hidden, true);
+  });
+}
+
 test("the location button reports success, failure, and missing support", () => {
   const controlMap = new FakeMap();
   const container = geolocationControl.onAdd(controlMap);
@@ -180,44 +200,81 @@ test("a location failure is visible until the next attempt succeeds", async (tes
 
 const dataSources = ["public.us_counties", "public.us_counties_centroid", "public.weather_station_days"];
 
-function reloadedAfter(action) {
+const countyFailure = "https://map.test/pg_tileserv/public.us_counties/6/14/24.pbf";
+
+/** Return the sources that the map loads again, and the addresses that it checks first. */
+async function reloadAfter(testContext, action, status) {
   map.reloadedSources = [];
+  testContext.mock.method(console, "error", () => {});
+  const checks = [];
+  testContext.mock.method(globalThis, "fetch", async (url) => {
+    checks.push(url);
+    return { ok: status === undefined, status: status ?? 200 };
+  });
   action();
-  return map.reloadedSources.toSorted();
+  await new Promise((resolve) => setImmediate(resolve));
+  return { sources: map.reloadedSources.toSorted(), checks };
 }
 
-test("a reconnection reloads every source", () => {
-  assert.deepEqual(reloadedAfter(() => browser.page.cause("online")), ["carto-light", ...dataSources]);
+function failTile(sourceId, url) {
+  map.fire("error", { error: Object.assign(new Error("Bad Gateway"), { url }), sourceId });
+}
+
+test("a reconnection loads the data layers again and keeps the layer order", async (testContext) => {
+  const layers = [...map.layers];
+  const { sources, checks } = await reloadAfter(testContext, () => browser.page.cause("online"));
+  assert.deepEqual(sources, dataSources);
+  assert.equal(checks[0], "https://map.test/pg_tileserv/public.us_counties/12/2048/1024.pbf?properties=namelsad,aland,awater");
+  assert.deepEqual(map.layers, layers);
 });
 
-test("a return to the page reloads the data layers", () => {
+test("a return to the page loads the data layers again", async (testContext) => {
+  const change = () => browser.view.cause("visibilitychange");
   browser.view.visibilityState = "hidden";
-  assert.deepEqual(reloadedAfter(() => browser.view.cause("visibilitychange")), []);
+  assert.deepEqual((await reloadAfter(testContext, change)).checks, []);
   browser.view.visibilityState = "visible";
-  assert.deepEqual(reloadedAfter(() => browser.view.cause("visibilitychange")), dataSources);
+  assert.deepEqual((await reloadAfter(testContext, change)).sources, dataSources);
 });
 
-test("a source that did not load is reported and loads again by itself", (testContext) => {
+test("an offline map keeps its tiles", async (testContext) => {
+  globalThis.navigator.onLine = false;
+  const { checks } = await reloadAfter(testContext, () => browser.view.cause("visibilitychange"));
+  globalThis.navigator.onLine = true;
+  assert.deepEqual(checks, []);
+});
+
+test("a failed source loads again only after its server answers", async (testContext) => {
   testContext.mock.timers.enable({ apis: ["setTimeout"] });
-  testContext.mock.method(console, "error", () => {});
-  const failure = { error: new Error("Bad Gateway"), sourceId: "public.us_counties" };
-  map.fire("error", failure);
-  map.fire("error", failure);
+  const wait = (time) => () => testContext.mock.timers.tick(time);
+  const failure = await reloadAfter(testContext, () => {
+    failTile("public.us_counties", countyFailure);
+    failTile("public.us_counties", countyFailure);
+  });
+  assert.deepEqual(failure.checks, []);
   assert.match(browser.notice.textContent, /^Part of the map did not load/);
-  assert.deepEqual(reloadedAfter(() => testContext.mock.timers.tick(29_999)), []);
-  assert.deepEqual(reloadedAfter(() => testContext.mock.timers.tick(1)), ["public.us_counties"]);
+
+  assert.deepEqual((await reloadAfter(testContext, wait(29_999))).checks, []);
+  assert.deepEqual(await reloadAfter(testContext, wait(1), 502), { sources: [], checks: [countyFailure] });
+  assert.equal(browser.notice.hidden, false);
+
+  assert.deepEqual(await reloadAfter(testContext, wait(30_000)), {
+    sources: ["public.us_counties"], checks: [countyFailure],
+  });
   assert.equal(browser.notice.hidden, true);
-  assert.deepEqual(reloadedAfter(() => testContext.mock.timers.tick(60_000)), []);
+  assert.deepEqual((await reloadAfter(testContext, wait(60_000))).checks, []);
 });
 
-test("a return to the page replaces the waiting reload", (testContext) => {
+test("a return to the page also loads a failed basemap and replaces the waiting reload", async (testContext) => {
   testContext.mock.timers.enable({ apis: ["setTimeout"] });
-  testContext.mock.method(console, "error", () => {});
-  map.fire("error", { error: new Error("Offline"), sourceId: "carto-light" });
-  assert.deepEqual(
-    reloadedAfter(() => browser.view.cause("visibilitychange")), ["carto-light", ...dataSources],
-  );
-  assert.deepEqual(reloadedAfter(() => testContext.mock.timers.tick(60_000)), []);
+  const layers = [...map.layers];
+  const { sources } = await reloadAfter(testContext, () => {
+    failTile("carto-light", "https://a.basemaps.cartocdn.com/light_all/4/3/6@2x.png");
+    browser.view.cause("visibilitychange");
+  });
+  assert.deepEqual(sources, ["carto-light", ...dataSources]);
+  assert.deepEqual(map.layers, layers);
+  assert.equal(browser.notice.hidden, true);
+  assert.deepEqual((await reloadAfter(testContext, () => testContext.mock.timers.tick(60_000))).checks, []);
 });
 
 test("a map error without a source is only logged", (testContext) => {

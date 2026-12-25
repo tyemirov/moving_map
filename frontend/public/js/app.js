@@ -10,8 +10,11 @@ import { findCounty, findCountyBoundary } from "./nominatim.js";
 import { clearNotice, showNotice } from "./notice.js";
 
 const map = new maplibregl.Map(mapConfig);
+// Only the latest request for a view can move the map or show its failure.
+let latestView = 0;
 
 function showUnitedStates() {
+  latestView += 1;
   map.fitBounds(config.usBounds, {
     padding: 10,
     maxZoom: 4, // Fit the entire US within this zoom level
@@ -21,10 +24,13 @@ function showUnitedStates() {
 
 /** @param {import("./mapEvents.js").LocatedEvent} event */
 async function showCounty({ coords }) {
+  latestView += 1;
+  const view = latestView;
   clearNotice("location");
   try {
     const county = await findCounty(coords);
     const boundary = county && (await findCountyBoundary(county));
+    if (view !== latestView) return;
     if (!boundary) {
       showNotice("location", "No county was found at your location.");
       return;
@@ -32,6 +38,7 @@ async function showCounty({ coords }) {
     const [west, south, east, north] = turf.bbox(boundary);
     map.fitBounds([west, south, east, north], { padding: 20, maxZoom: 12, duration: 1000 });
   } catch (error) {
+    if (view !== latestView) return;
     console.error("County lookup failed:", error);
     showNotice("location", "The search for your county failed. Try again later.");
   }
@@ -45,11 +52,12 @@ function updateZoomLevel() {
 map.on(mapEvents.home, showUnitedStates);
 map.on(mapEvents.located, showCounty);
 map.on(mapEvents.locationFailed, (/** @type {import("./mapEvents.js").LocationFailedEvent} */ { message }) => {
+  latestView += 1;
   showNotice("location", message);
 });
 map.on("zoomend", updateZoomLevel);
 updateZoomLevel();
-keepMapCurrent(map, mapConfig.style.sources);
+keepMapCurrent(map, mapConfig.style);
 
 map.on("load", () => {
   map.addControl(homeControl, "top-left");

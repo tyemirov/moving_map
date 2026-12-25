@@ -11,15 +11,17 @@ class FakeEventTarget {
     this.listeners.set(eventName, listener);
   }
 
-  cause(eventName) {
-    this.listeners.get(eventName)();
+  cause(eventName, event) {
+    this.listeners.get(eventName)(event);
   }
 }
 
 /** Record map activity and deliver events to registered handlers. */
 export class FakeMap {
-  constructor() {
+  constructor({ style } = { style: { sources: {}, layers: [] } }) {
     this.handlers = new Map();
+    this.sources = new Map(Object.entries(style.sources));
+    this.layers = style.layers.map(({ id }) => id);
     this.fired = [];
     this.fittedBounds = [];
     this.controls = [];
@@ -28,7 +30,32 @@ export class FakeMap {
   }
 
   getSource(sourceId) {
-    return { tiles: [sourceId], setTiles: () => this.reloadedSources.push(sourceId) };
+    return this.sources.get(sourceId);
+  }
+
+  removeSource(sourceId) {
+    this.sources.delete(sourceId);
+  }
+
+  addSource(sourceId, source) {
+    this.sources.set(sourceId, source);
+    this.reloadedSources.push(sourceId);
+  }
+
+  getLayer(layerId) {
+    return this.layers.find((id) => id === layerId);
+  }
+
+  removeLayer(layerId) {
+    this.layers.splice(this.layers.indexOf(layerId), 1);
+  }
+
+  addLayer({ id }, layerAbove) {
+    this.layers.splice(layerAbove ? this.layers.indexOf(layerAbove) : this.layers.length, 0, id);
+  }
+
+  getCenter() {
+    return { lng: 0, lat: 0 };
   }
 
   on(eventName, handler) {
@@ -78,16 +105,16 @@ export function installBrowser() {
   const globals = {
     window: page,
     document: view,
-    navigator: { geolocation: browser.geolocation },
+    navigator: { geolocation: browser.geolocation, onLine: true },
     maplibregl: {
       Map: class extends FakeMap {
         constructor(options) {
-          super();
-          this.options = options;
+          super(options);
           browser.map = this;
         }
       },
       NavigationControl: class {},
+      MercatorCoordinate: { fromLngLat: () => ({ x: 0.5, y: 0.25 }) },
     },
     MaplibreGeocoder: class {
       constructor(options) {

@@ -39,6 +39,15 @@ export const geocoderControl = new MaplibreGeocoder(completeApi, {
   enableEventLogging: false,
 });
 
+/** @type {WeakSet<object>} */
+const reportedErrors = new WeakSet();
+
 geocoderControl.on("error", ({ error }) => {
   console.error("Place search failed:", error);
+  reportedErrors.add(error);
+});
+
+// The control also leaves each failed search as an unhandled rejection.
+window.addEventListener("unhandledrejection", (event) => {
+  if (reportedErrors.has(event.reason)) event.preventDefault();
 });
