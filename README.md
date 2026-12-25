@@ -13,9 +13,11 @@ weather station area has a color for its average number of mild days per year.
 
 ## Requirements
 
-- Linux amd64 with Docker Compose, Git, and Make.
+- Linux amd64 with Docker Compose, Git, Make, and `curl`.
+- Memory for a map database that reserves 16 GB. Change `shared_buffers` in
+  `images/timescale/postgresql.timescale.conf` for a smaller computer.
 - Python 3.11 or later. `make install` puts the libraries in `.venv`.
-- `curl`, `gzip`, and `awk` for the map data refresh.
+- `gzip` and `awk` for the map data refresh.
 - Node.js 22 for the tests.
 
 ## Run the map
@@ -38,16 +40,26 @@ weather station area has a color for its average number of mild days per year.
    mkdir -p images/timescale/data images/nominatim-db images/nominatim-flatnode
    ```
 
+   For an existing map database directory, also set `MOVING_MAP_TIMESCALE_USER`.
+   Without it, the image changes the owner of the files.
+
    With an empty directory, Nominatim downloads and imports all of North America. This
    needs a lot of disk space and time. See [Geocoder](#geocoder).
 
-4. Start the map:
+4. Build the tile archives. TileServer GL does not start without them:
+
+   ```sh
+   make install
+   .venv/bin/python data/refresh.py tiles --output data/src/tile-release
+   ```
+
+5. Start the map:
 
    ```sh
    make up
    ```
 
-5. Load the data as described in [Refresh the map data](#refresh-the-map-data). Then
+6. Load the data as described in [Refresh the map data](#refresh-the-map-data). Then
    open `https://localhost:8443`.
 
 `make up` starts the database, prepares its tables, and starts the other services. The
@@ -56,8 +68,11 @@ stops if a table has an unknown shape. The `applied_migrations` table lists the
 completed migrations. Before the first preparation of an existing database, stop the
 map and copy the database directory.
 
-If one service fails, the others still start, and `make up` ends with an error. A request
-to a stopped service gets an error that names the service.
+If the database preparation fails or a service stops, the other services still run, and
+`make up` ends with an error. A missing directory or a failed image build stops the
+command before it starts the services.
+
+A request to a stopped service gets an error that names the service.
 
 `make down` stops the map and keeps its data.
 
@@ -79,6 +94,7 @@ Set these variables in `.env`. A variable in the shell takes precedence.
 | `MOVING_MAP_NOMINATIM_IMAGE` | None | Btrfs image that replaces the two Nominatim directories |
 | `NOMINATIM_PBF_URL` | North America from Geofabrik | OpenStreetMap extract for a new import |
 | `NOMINATIM_REPLICATION_URL` | None | OpenStreetMap update feed |
+| `NOMINATIM_UPDATE_MODE` | `none` | `continuous`, `once`, or `catch-up` applies the update feed |
 | `NOMINATIM_THREADS` | `16` | Nominatim worker threads |
 | `MOVING_MAP_BIND_ADDRESS` | `127.0.0.1` | Address that publishes the ports |
 | `MOVING_MAP_HTTPS_PORT` | `8443` | Port of the map |
@@ -162,7 +178,8 @@ has the file `import-finished` in its database directory.
 
 For a new import that stays current, choose empty directories and set
 `NOMINATIM_REPLICATION_URL` to
-`https://download.geofabrik.de/north-america-updates/` before the first start. Then
+`https://download.geofabrik.de/north-america-updates/` before the first start. Set
+`NOMINATIM_UPDATE_MODE` to `continuous` to apply the updates while the map runs. Then
 compare the import with the feed:
 
 ```sh
