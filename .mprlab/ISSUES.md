@@ -345,12 +345,15 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   - Add `make deploy` and delegate it to `fwd deploy --app-root`.
   - Deploy the tile servers, TimescaleDB, and Nominatim on the `computercat` group, and the static frontend on GitHub Pages. Serve them at `movingmap-api.tyemirov.net` and `movingmap.tyemirov.net`, respectively.
   - Confirm that FWD can declare the loop devices and the `SYS_ADMIN` capability that the Btrfs geocoder image needs. If it cannot, select another storage layout.
+  - Run `data/refresh.py prepare` on the production database in every deployment, before the new services start. Stop the deployment and report the failed migration if one does not apply.
+  - Make each schema or data change to the production database a tracked Python migration in `data/map_database/migrations/versions`.
   - Use calendar versioning.
   - Keep production activation outside this issue.
 
   Validation:
   - The Governor check accepts the manifest.
   - `fwd app-plan-release` resolves the plan without errors.
+  - A deployment test shows that a pending migration is applied before the new services start, and that a failed migration stops the deployment.
 
 ## Planning
 
