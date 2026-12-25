@@ -213,10 +213,11 @@ continue.
 
 ### Before the first deployment
 
-1. Install `fwd`, and add the service host and the gateway host to its inventory.
-
-2. Create `.mprlab/deploy/.env` with a value for each variable in the `private_inputs` list of
+1. Create `.mprlab/deploy/.env` with a value for each variable in the `private_inputs` list of
    the manifest. The map database must accept these values. Git ignores the file.
+
+2. Install `fwd` v9.3.56 or later. The installer reads the manifest and this file. Add the
+   service host and the gateway host to its inventory.
 
 3. Use a clean checkout of `master`. `fwd` refuses untracked files. A checkout from before
    the deployment files can still have the directory `images/CrunchyData`. Move your own files

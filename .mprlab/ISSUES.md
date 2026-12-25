@@ -348,7 +348,7 @@ Format: `- [ ] [B042] (P1) {I007} Title`
 
 ## Features
 
-- [!] [F001] (P1) {P001,I002} Add release and deployment through FWD
+- [x] [F001] (P1) {P001,I002} Add release and deployment through FWD
   Goal:
   Release and deploy Moving Map with `make deploy`.
 
@@ -369,21 +369,31 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   - TimescaleDB and Nominatim now use `shm_size: 4g`. In production, their PostgreSQL configuration must work without it.
   - A service always restarts, and the manifest has no one-time job. A service that uses the map database must run the migrations itself before it starts, so that a failure stops its readiness check.
 
-  Blocked:
-  - `fwd` is not installed on this computer, and the operator directory `~/.config/fwd` does not exist. The owner must run `fwd install` and supply the inventory and the private inputs. Without them, `fwd app-plan-release` cannot run.
-
-  Progress:
-  - The manifest, `make deploy`, and the images of the deployed services exist. `fwd app-validate` of v9.3.56 accepts the manifest with placeholder values.
+  Result:
+  - The manifest, `make deploy`, and the images of the deployed services exist. `fwd` v9.3.56 is installed.
+  - `fwd app-plan-release` resolves the plan without errors in a clean clone of `master`, with placeholder private values. It needs no inventory. The plan prepares four images and the website, and publishes nothing.
   - The deployed tile service applies the pending migrations before it serves the layers. After a failure it answers with an error, writes the cause to its log, and tries again, because a service must not stop when a dependency fails. The integration test `deployment` starts the services of the manifest and covers a pending and a failed migration. For the geocoder it covers only an empty volume.
   - The manifest can order the start of two services, but it cannot make one wait until another is ready. TileServer GL, Nominatim, and the proxy do not use the map database, so they can start while the migrations run.
   - The geocoder uses named volumes and refuses to start without a completed import. A one-time check served a small import with the default 64 MB of shared memory.
   - FWD copies every tracked file and refuses a Git submodule. The `pg_tileserv` build now downloads its exact source commit instead. FWD also refuses untracked files, so the owner must first move the files in the old `images/CrunchyData` directory of the primary checkout.
-  - The owner prepares the host with the steps in `README.md` before the first deployment.
+  - `F002` tracks the first deployment. GitHub Pages and the service hostname change over then.
 
   Validation:
   - The Governor check accepts the manifest.
   - `fwd app-plan-release` resolves the plan without errors.
   - A deployment test shows that a pending migration is applied before the new services start, and that a failed migration stops the deployment.
+
+- [ ] [F002] (P1) {F001} Activate the first production deployment
+  Goal:
+  Serve the map from its production hosts.
+
+  Requirements:
+  - Obtain the owner's approval for this release, publication, and deployment.
+  - Complete the owner's steps in `README.md`. Use the authoritative operator directory of the existing deployments, because a second one would keep a conflicting record.
+
+  Validation:
+  - `make deploy` succeeds.
+  - `movingmap.tyemirov.net` serves the page with its release marker, and `movingmap-api.tyemirov.net` serves each service route.
 
 ## Planning
 
