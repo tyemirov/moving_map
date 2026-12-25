@@ -336,7 +336,7 @@ Format: `- [ ] [B042] (P1) {I007} Title`
 
 ## Features
 
-- [ ] [F001] (P1) {P001,I002} Add release and deployment through FWD
+- [!] [F001] (P1) {P001,I002} Add release and deployment through FWD
   Goal:
   Release and deploy Moving Map with `make deploy`.
 
@@ -344,11 +344,21 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   - Complete R1 to R4 in `docs/governance-gaps.md`.
   - Add `make deploy` and delegate it to `fwd deploy --app-root`.
   - Deploy the tile servers, TimescaleDB, and Nominatim on the `computercat` group, and the static frontend on GitHub Pages. Serve them at `movingmap-api.tyemirov.net` and `movingmap.tyemirov.net`, respectively.
-  - Confirm that FWD can declare the loop devices and the `SYS_ADMIN` capability that the Btrfs geocoder image needs. If it cannot, select another storage layout.
+  - Select a storage layout for the geocoder. FWD cannot declare the loop devices and the `SYS_ADMIN` capability that the Btrfs image needs.
   - Run `data/refresh.py prepare` on the production database in every deployment, before the new services start. Stop the deployment and report the failed migration if one does not apply.
   - Make each schema or data change to the production database a tracked Python migration in `data/map_database/migrations/versions`.
   - Use calendar versioning.
   - Keep production activation outside this issue.
+  - Set the `service-origin` value of the published page to `https://movingmap-api.tyemirov.net`. The page already supports it.
+
+  Findings from FWD v9.3.56:
+  - A service accepts only named volumes. The manifest check rejects `cap_add`, `devices`, `privileged`, and `shm_size` as unknown fields.
+  - An existing named volume can refer to a directory that the host mounts from the Btrfs image. This keeps the image without the container capability.
+  - TimescaleDB and Nominatim now use `shm_size: 4g`. In production, their PostgreSQL configuration must work without it.
+  - A service always restarts, and the manifest has no one-time job. A service that uses the map database must run the migrations itself before it starts, so that a failure stops its readiness check.
+
+  Blocked:
+  - `fwd` is not installed on this computer, and the operator directory `~/.config/fwd` does not exist. The owner must run `fwd install` and supply the inventory and the private inputs. Without them, `fwd app-plan-release` cannot run.
 
   Validation:
   - The Governor check accepts the manifest.
