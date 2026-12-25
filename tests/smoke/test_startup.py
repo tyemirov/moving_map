@@ -62,13 +62,15 @@ def website_without_database(create_database):
     with database.session() as session, session.begin():
         load_layers(session)
     settings = read_connection_settings(subprocess.run, COMPOSE)
-    compose("stop", "timescale")
-    compose("up", "-d", "--no-build", "nginx", "pg_tileserv", MOVING_MAP_DATABASE_URL=(
-        f"postgresql://{settings.user}:{settings.password}@timescale/{database.name}"
-    ))
-    yield Website()
-    compose("rm", "--stop", "--force", "nginx", "pg_tileserv")
-    compose("up", "-d", "--no-build", "--wait", "timescale")
+    try:
+        compose("stop", "timescale")
+        compose("up", "-d", "--no-build", "nginx", "pg_tileserv", MOVING_MAP_DATABASE_URL=(
+            f"postgresql://{settings.user}:{settings.password}@timescale/{database.name}"
+        ))
+        yield Website()
+    finally:
+        compose("rm", "--stop", "--force", "nginx", "pg_tileserv")
+        compose("up", "-d", "--no-build", "--wait", "timescale")
 
 
 def test_the_page_and_the_tiles_do_not_depend_on_the_start_order(website_without_database):

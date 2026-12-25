@@ -78,7 +78,8 @@ services:
       DATABASE_URL: ${MOVING_MAP_DATABASE_URL:-postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@timescale/${POSTGRES_DB}}
     volumes:
       - ./pg_tileserv.toml:/config/config.toml:ro
-    # pg_tileserv exits when it cannot reach the database at startup, so it starts again.
+    # pg_tileserv exits when it cannot reach the database at startup, so Docker starts it
+    # again until it can. Once it runs, it reconnects by itself.
     restart: on-failure
     ports:
       - "${MOVING_MAP_BIND_ADDRESS:-127.0.0.1}:${MOVING_MAP_PG_TILESERV_PORT:-7800}:7800"
