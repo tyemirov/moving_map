@@ -107,7 +107,7 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   - With one backend stopped, nginx starts, serves the page, and returns an error only for the affected route.
   - `pg_tileserv` serves tiles after its database becomes available.
 
-- [ ] [I006] (P2) {I004} Add types and logging to the Python code
+- [x] [I006] (P2) {I004} Add types and logging to the Python code
   Goal:
   Make the refresh code explicit about its inputs and results.
 

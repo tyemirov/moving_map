@@ -1,6 +1,7 @@
 """Run each pending migration in its own transaction and record it in applied_migrations."""
 
 from alembic import context
+from alembic.runtime.migration import MigrationContext, MigrationInfo
 from sqlalchemy import Column, DateTime, MetaData, Table, Text, func, insert
 
 HISTORY = Table(
@@ -9,7 +10,7 @@ HISTORY = Table(
 )
 
 
-def record_migration(ctx, step, **_):
+def record_migration(ctx: MigrationContext, step: MigrationInfo, **_: object) -> None:
     # Alembic calls this inside the transaction of the migration.
     ctx.connection.execute(insert(HISTORY).values(migration_id=step.up_revision_id, applied_at=func.now()))
 

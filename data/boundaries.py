@@ -5,9 +5,16 @@ import io
 import json
 import subprocess
 import sys
+from collections.abc import Callable, Iterable, Iterator
 from decimal import Decimal
+from pathlib import Path
+from typing import Any, Protocol
 
 from sqlalchemy import Numeric
+from sqlalchemy.types import TypeEngine
+
+from map_database.loading import Record
+from map_database.models import Base
 
 GDAL = "ghcr.io/osgeo/gdal:ubuntu-small-3.13.3"
 IDENTITY_FIELDS = ("gid", "geom")
@@ -17,22 +24,32 @@ NUMBER_TYPES = ("Integer", "Integer64", "Real")
 csv.field_size_limit(sys.maxsize)
 
 
-def gdal_command(path, *arguments):
+class ProcessRunner(Protocol):
+    """The process access that a conversion needs."""
+
+    @property
+    def run(self) -> Callable[..., subprocess.CompletedProcess[Any]]: ...
+
+    @property
+    def spawn(self) -> Callable[..., subprocess.Popen[bytes]]: ...
+
+
+def gdal_command(path: Path, *arguments: str) -> list[str]:
     return [
         "docker", "run", "--rm", "--network", "none",
         "--mount", f"type=bind,source={path.parent},target=/inputs,readonly", GDAL, *arguments,
     ]
 
 
-def shapefile(path):
+def shapefile(path: Path) -> str:
     return f"/vsizip//inputs/{path.name}/{path.stem}.shp"
 
 
-def attribute_columns(model):
+def attribute_columns(model: type[Base]) -> dict[str, TypeEngine[Any]]:
     return {column.name: column.type for column in model.__table__.columns if column.name not in IDENTITY_FIELDS}
 
 
-def field_problem(field, column_type):
+def field_problem(field: dict[str, Any], column_type: TypeEngine[Any]) -> str | None:
     """Explain why a source field does not fit its column, or return None when it fits."""
     if not isinstance(column_type, Numeric):
         if field["type"] != "String":
@@ -50,7 +67,7 @@ def field_problem(field, column_type):
     return None
 
 
-def check_fields(path, model, fields):
+def check_fields(path: Path, model: type[Base], fields: Iterable[dict[str, Any]]) -> None:
     """Stop before PostgreSQL drops a field or rounds a number without an error."""
     columns = attribute_columns(model)
     source = {field["name"].lower(): field for field in fields}
@@ -63,7 +80,7 @@ def check_fields(path, model, fields):
         raise ValueError(f"The fields of {path.name} do not fit {model.__table__.name}: {'; '.join(sorted(problems))}")
 
 
-def read_boundaries(runtime, path, model):
+def read_boundaries(runtime: ProcessRunner, path: Path, model: type[Base]) -> Iterator[Record]:
     """Yield each shape in file order, in WGS 84, with the attributes that the model stores."""
     description = runtime.run(
         gdal_command(path, "ogrinfo", "-json", "-so", shapefile(path)), check=True, stdout=subprocess.PIPE, text=True,

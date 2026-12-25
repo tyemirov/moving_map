@@ -1,45 +1,50 @@
 #!/usr/bin/env python3
 """Refresh Moving Map's PostGIS layers from NOAA and Census source releases."""
 
-import argparse
 import csv
 import datetime as dt
 import fcntl
 import io
 import itertools
 import json
+import logging
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 from urllib.parse import urljoin, urlparse
 
 from sqlalchemy.exc import SQLAlchemyError
 
 from boundaries import GDAL, read_boundaries
-from map_database.connection import published_address, read_connection_settings
+from command_options import (
+    DATA, GeocoderStatusOptions, PostalOptions, PrepareOptions, RefreshOptions, SalesTaxOptions, StatusOptions,
+    TileOptions, parse_arguments,
+)
+from map_database.connection import ConnectionSettings, published_address, read_connection_settings
 from map_database.database import MapDatabase
 from map_database.errors import MapDatabaseError
+from map_database.loading import MapLoader, Record, StationDay
 from map_database.models import (
-    Country, ElementarySchoolDistrict, SecondarySchoolDistrict, UnifiedSchoolDistrict, UsCoastline, UsCounty, UsState,
-    UsZipcode,
+    Base, Country, ElementarySchoolDistrict, SecondarySchoolDistrict, UnifiedSchoolDistrict, UsCoastline, UsCounty,
+    UsState, UsZipcode,
 )
+from releases import TIGER, Source, SourceRecord, TigerRelease, WeatherYears
 from scripts.parse_stations import read_stations
 from tile_archive import has_tiles
 
+LOGGER = logging.getLogger("moving_map.refresh")
 
-DATA = Path(__file__).resolve().parent
 COMPOSE = ["bash", str(DATA.parent / "images/compose.sh")]
 NOAA = "https://www.ncei.noaa.gov/pub/data/ghcn/daily"
-TIGER = "https://www2.census.gov/geo/tiger"
 EARTH = "https://naturalearth.s3.amazonaws.com/10m_cultural/ne_10m_admin_0_countries.zip"
 POSTALPRO = "https://postalpro.usps.com/ZIP_Locale_Detail"
-OSM_REPLICATION = "https://download.geofabrik.de/north-america-updates"
 
 SHAPES = (
     ("COUNTY", "us", UsCounty),
@@ -64,7 +69,7 @@ POSTAL_COLUMNS = {
 POSTAL_WIDTHS = {"DELIVERY ZIPCODE": 5, "PHYSICAL ZIP": 5, "PHYSICAL ZIP 4": 4}
 
 # Each Avalara field, its column, and its type.
-TAX_COLUMNS = {
+TAX_COLUMNS: dict[str, tuple[str, Callable[[str], object]]] = {
     "State": ("state", str), "ZipCode": ("zipcode", str), "TaxRegionName": ("tax_region_name", str),
     "EstimatedCombinedRate": ("estimated_combined_rate", float), "StateRate": ("state_rate", float),
     "EstimatedCountyRate": ("estimated_county_rate", float), "EstimatedCityRate": ("estimated_city_rate", float),
@@ -86,10 +91,10 @@ TILESETS = (
 class Runtime:
     """The process, clock, and database access that the refresh commands need."""
 
-    run: Callable[..., subprocess.CompletedProcess]
-    spawn: Callable[..., subprocess.Popen]
+    run: Callable[..., subprocess.CompletedProcess[Any]]
+    spawn: Callable[..., subprocess.Popen[bytes]]
     today: Callable[[], dt.date]
-    open_database: Callable[..., MapDatabase]
+    open_database: Callable[[ConnectionSettings], MapDatabase]
 
 
 SYSTEM_RUNTIME = Runtime(
@@ -97,7 +102,12 @@ SYSTEM_RUNTIME = Runtime(
 )
 
 
-def curl(runtime, *args, **kwargs):
+def show_result(result: Mapping[str, object]) -> None:
+    """Write the result of a command to standard output. Progress messages go to the log."""
+    print(json.dumps(result, indent=2, default=str))
+
+
+def curl(runtime: Runtime, *args: str, **kwargs: Any) -> subprocess.CompletedProcess[Any]:
     return runtime.run(
         ["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3",
          "--connect-timeout", "15", "--speed-limit", "4096", "--speed-time", "40", *args],
@@ -105,7 +115,7 @@ def curl(runtime, *args, **kwargs):
     )
 
 
-def latest_year(runtime, url, pattern):
+def latest_year(runtime: Runtime, url: str, pattern: str) -> int:
     listing = curl(runtime, url, capture_output=True, text=True).stdout
     years = [int(year) for year in re.findall(pattern, listing) if int(year) <= runtime.today().year]
     if not years:
@@ -113,7 +123,13 @@ def latest_year(runtime, url, pattern):
     return max(years)
 
 
-def fetch(runtime, url, cache, offline, release_year=None):
+def newest_tiger_release(runtime: Runtime, tiger_year: int | None) -> TigerRelease:
+    """Return the release of the given year, or the newest one when no year is given."""
+    year = latest_year(runtime, f"{TIGER}/", r'href="TIGER(\d{4})/"') if tiger_year is None else tiger_year
+    return TigerRelease(year, runtime.today())
+
+
+def fetch(runtime: Runtime, url: str, cache: Path, offline: bool, release_year: int | None = None) -> Source:
     path = cache / url.rsplit("/", 1)[-1]
     if not offline:
         partial = path.with_suffix(path.suffix + ".partial")
@@ -125,15 +141,11 @@ def fetch(runtime, url, cache, offline, release_year=None):
                 partial.replace(path)
         finally:
             partial.unlink(missing_ok=True)
-    if not path.is_file() or path.stat().st_size == 0:
-        raise ValueError(f"Missing cached source {path}")
-    modified = dt.datetime.fromtimestamp(path.stat().st_mtime, dt.UTC).isoformat()
-    record = {"url": url, "bytes": path.stat().st_size, "source_modified_utc": modified}
-    return path, record if release_year is None else {**record, "release_year": release_year}
+    return Source(path, url, release_year)
 
 
 @contextmanager
-def locked_cache(cache):
+def locked_cache(cache: Path) -> Iterator[None]:
     """Keep other commands from changing the downloads while this one uses them."""
     cache.mkdir(parents=True, exist_ok=True)
     with (cache / ".refresh.lock").open("w") as lock:
@@ -144,11 +156,7 @@ def locked_cache(cache):
         yield
 
 
-def tiger_url(year, code, region="us"):
-    return f"{TIGER}/TIGER{year}/{code}/tl_{year}_{region}_{code.lower()}.zip"
-
-
-def read_station_days(runtime, path, year):
+def read_station_days(runtime: Runtime, path: Path, year: int) -> Iterator[StationDay]:
     """Yield the warmest and coldest readings of each station and date.
 
     A date can occur in several places of an archive, so the same station day can occur more than once.
@@ -172,7 +180,7 @@ def read_station_days(runtime, path, year):
         records = (line.rstrip().split(",") for line in io.TextIOWrapper(filtered, "ascii"))
         for date_text, readings in itertools.groupby(records, key=lambda record: record[1]):
             observation_date = dt.date(int(date_text[:4]), int(date_text[4:6]), int(date_text[6:]))
-            stations = {}
+            stations: dict[str, list[int]] = {}
             for station_id, _, value in readings:
                 stations.setdefault(station_id, []).append(int(value))
             for station_id, values in stations.items():
@@ -182,12 +190,12 @@ def read_station_days(runtime, path, year):
                 }
 
 
-def connect(runtime):
+def connect(runtime: Runtime) -> tuple[ConnectionSettings, MapDatabase]:
     settings = read_connection_settings(runtime.run, COMPOSE)
     return settings, runtime.open_database(settings)
 
 
-def reload_layers(runtime):
+def reload_layers(runtime: Runtime) -> None:
     """Make a running pg_tileserv read the current table shapes. It keeps the old ones in memory."""
     address = published_address(runtime.run, COMPOSE, LAYER_SERVICE, LAYER_PORT)
     if address:
@@ -197,7 +205,7 @@ def reload_layers(runtime):
         curl(runtime, "--retry-all-errors", f"http://{host}:{port}/index.json", stdout=subprocess.DEVNULL)
 
 
-def update_statistics(runtime, settings):
+def update_statistics(runtime: Runtime, settings: ConnectionSettings) -> None:
     """Give the query planner the statistics of the new rows."""
     runtime.run([
         *COMPOSE, "exec", "-T", "timescale", "vacuumdb", "--analyze", "--quiet",
@@ -208,59 +216,59 @@ def update_statistics(runtime, settings):
 class FollowUp:
     """Steps after a database change. A failed step must not hide that the change is complete."""
 
-    def __init__(self):
-        self.failures = []
+    def __init__(self) -> None:
+        self.failures: list[str] = []
 
-    def attempt(self, step, *arguments):
+    def attempt(self, step: Callable[..., None], *arguments: object) -> None:
         try:
             step(*arguments)
         except subprocess.CalledProcessError as error:
             self.failures.append(str(error))
 
-    def report(self, change):
+    def report(self, change: str) -> None:
         if self.failures:
             raise MapDatabaseError(f"{change}, but another step failed: {'; '.join(self.failures)}")
 
 
+def log_migrations(applied_migrations: Sequence[str]) -> None:
+    if applied_migrations:
+        LOGGER.info("Applied migrations: %s", ", ".join(applied_migrations))
+
+
 @contextmanager
-def open_loader(runtime, database, follow_up):
+def open_loader(runtime: Runtime, database: MapDatabase, follow_up: FollowUp) -> Iterator[MapLoader]:
     """Prepare the database and reload the layers before the new data is loaded."""
     with database.open_loader() as loader:
-        if loader.applied_migrations:
-            print(f"Applied migrations: {', '.join(loader.applied_migrations)}")
+        log_migrations(loader.applied_migrations)
         follow_up.attempt(reload_layers, runtime)
         yield loader
 
 
-def prepare(runtime):
+def prepare(runtime: Runtime) -> None:
     _, database = connect(runtime)
-    applied_migrations = database.prepare()
-    if applied_migrations:
-        print(f"Applied migrations: {', '.join(applied_migrations)}")
+    log_migrations(database.prepare())
     follow_up = FollowUp()
     # An interrupted command can leave the layers of the tile service outdated, so always reload them.
     follow_up.attempt(reload_layers, runtime)
     follow_up.report("The map database is ready")
-    print("The map database is ready.")
+    LOGGER.info("The map database is ready.")
 
 
-def refresh(runtime, args):
-    cache = args.cache.resolve()
+def refresh(runtime: Runtime, options: RefreshOptions) -> None:
+    cache = options.cache.resolve()
     with locked_cache(cache):
-        sources = {}
+        sources: dict[str, SourceRecord] = {}
 
-        def source(url, release_year=None):
-            path, record = fetch(runtime, url, cache, args.offline, release_year)
-            sources[path.name] = record
-            return path
+        def source(url: str, release_year: int | None = None) -> Path:
+            downloaded = fetch(runtime, url, cache, options.offline, release_year)
+            sources[downloaded.path.name] = downloaded.record()
+            return downloaded.path
 
-        last_year = args.through_year or latest_year(runtime, f"{NOAA}/by_year/", r'href="(\d{4})\.csv\.gz"')
-        tiger_year = args.tiger_year or latest_year(runtime, f"{TIGER}/", r'href="TIGER(\d{4})/"')
-        if not 1763 <= args.from_year <= last_year <= runtime.today().year:
-            raise ValueError("Weather years must be an ascending range from 1763 to the current year")
-        if not 2007 <= tiger_year <= runtime.today().year:
-            raise ValueError("TIGER year is outside the supported release years")
-        weather_years = range(args.from_year, last_year + 1)
+        last_year = options.through_year
+        if last_year is None:
+            last_year = latest_year(runtime, f"{NOAA}/by_year/", r'href="(\d{4})\.csv\.gz"')
+        weather_years = WeatherYears(options.from_year, last_year, runtime.today())
+        tiger_release = newest_tiger_release(runtime, options.tiger_year)
 
         settings, database = connect(runtime)
         follow_up = FollowUp()
@@ -271,28 +279,29 @@ def refresh(runtime, args):
 
             stations = source(f"{NOAA}/ghcnd-stations.txt")
             weather = {year: source(f"{NOAA}/by_year/{year}.csv.gz", year) for year in weather_years}
-            shapes = [
-                (source(tiger_url(tiger_year, code, region), tiger_year), model) for code, region, model in SHAPES
+            shapes: list[tuple[Path, type[Base]]] = [
+                (source(tiger_release.url(category, region), tiger_release.year), model)
+                for category, region, model in SHAPES
             ]
             shapes.append((source(EARTH), Country))
 
             for path, model in shapes:
-                print(f"Loading {path.name} into {model.__table__.name}", flush=True)
+                LOGGER.info("Loading %s into %s", path.name, model.__table__.name)
                 loader.stage_boundary(model, read_boundaries(runtime, path, model))
             loader.stage_stations(read_stations(stations))
             for year, path in weather.items():
-                print(f"Loading daily temperatures for {year}", flush=True)
+                LOGGER.info("Loading daily temperatures for %s", year)
                 loader.stage_readings(year, read_station_days(runtime, path, year))
-            print("Publishing the map data", flush=True)
-            loader.publish(tiger_year, sources)
+            LOGGER.info("Publishing the map data")
+            loader.publish(tiger_release.year, sources)
         follow_up.attempt(update_statistics, runtime, settings)
         show_status(database)
         follow_up.report("The new data is published")
 
 
-def build_tile(runtime, path, bundle, name, layer, zoom):
+def build_tile(runtime: Runtime, path: Path, bundle: Path, name: str, layer: str, zoom: int) -> None:
     filename = f"{name}.mbtiles"
-    print(f"Building {filename} from {path.name}", flush=True)
+    LOGGER.info("Building %s from %s", filename, path.name)
     runtime.run([
         "docker", "run", "--rm", "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}",
         "--mount", f"type=bind,source={path.parent},target=/inputs,readonly",
@@ -304,47 +313,52 @@ def build_tile(runtime, path, bundle, name, layer, zoom):
     ], check=True)
 
 
-def publish_tiles(bundle, output, sources):
-    config = {"data": {}, "options": {"paths": {"root": "/data", "fonts": "/fonts"}, "serveAllFonts": True}}
+def publish_tiles(bundle: Path, output: Path, sources: Mapping[str, SourceRecord]) -> None:
+    archives = {}
     for name in sources:
         filename = f"{name}.mbtiles"
         if not has_tiles(bundle / filename):
             raise ValueError(f"No vector tiles in {filename}")
-        config["data"][name] = {"mbtiles": filename}
+        archives[name] = {"mbtiles": filename}
+    config = {"data": archives, "options": {"paths": {"root": "/data", "fonts": "/fonts"}, "serveAllFonts": True}}
     (bundle / "config.json").write_text(json.dumps(config, indent=2) + "\n")
     (bundle / "sources.json").write_text(json.dumps(sources, indent=2) + "\n")
     bundle.replace(output)
-    print(f"Published {len(sources)} tile archives in {output}")
+    LOGGER.info("Published %s tile archives in %s", len(sources), output)
 
 
-def build_tiles(runtime, args):
-    cache = args.cache.resolve()
-    output = args.output.resolve()
+def build_tiles(runtime: Runtime, options: TileOptions) -> None:
+    cache = options.cache.resolve()
+    output = options.output.resolve()
     if output.exists() and (not output.is_dir() or any(output.iterdir())):
         raise ValueError(f"Choose a new directory for the tile release: {output}")
-    tiger_year = args.tiger_year or latest_year(runtime, f"{TIGER}/", r'href="TIGER(\d{4})/"')
+    tiger_release = newest_tiger_release(runtime, options.tiger_year)
     output.parent.mkdir(parents=True, exist_ok=True)
     with locked_cache(cache), tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         bundle = Path(tmp) / "bundle"
         bundle.mkdir()
         sources = {}
         for name, category, layer, zoom in TILESETS:
-            url = tiger_url(tiger_year, category) if category else EARTH
-            path, sources[name] = fetch(runtime, url, cache, args.offline, tiger_year if category else None)
-            build_tile(runtime, path, bundle, name, layer, zoom)
+            if category:
+                source = fetch(runtime, tiger_release.url(category), cache, options.offline, tiger_release.year)
+            else:
+                source = fetch(runtime, EARTH, cache, options.offline)
+            sources[name] = source.record()
+            build_tile(runtime, source.path, bundle, name, layer, zoom)
         publish_tiles(bundle, output, sources)
 
 
-def read_postal_codes(lines):
+def read_postal_codes(lines: Iterable[str]) -> Iterator[Record]:
     """Yield one record for each row of the ZIP Locale sheet and restore the leading zeros."""
     rows = csv.DictReader(lines)
     # PostalPro's current workbook has the area name without an area code column.
-    missing = POSTAL_COLUMNS.keys() - {"AREA CODE"} - set(rows.fieldnames or [])
+    fields = rows.fieldnames or []
+    missing = POSTAL_COLUMNS.keys() - {"AREA CODE"} - set(fields)
     if missing:
         raise ValueError(f"Missing PostalPro fields: {', '.join(sorted(missing))}")
     for number, row in enumerate(rows, 2):
         if None in row or None in row.values():
-            raise ValueError(f"Expected {len(rows.fieldnames)} fields on workbook row {number}")
+            raise ValueError(f"Expected {len(fields)} fields on workbook row {number}")
         for name, width in POSTAL_WIDTHS.items():
             # Spreadsheets can store a code as a decimal number.
             value = row[name].strip().removesuffix(".0")
@@ -354,9 +368,9 @@ def read_postal_codes(lines):
         yield {column: row.get(name) or None for name, column in POSTAL_COLUMNS.items()}
 
 
-def postal_workbook(runtime, args, cache):
+def postal_workbook(runtime: Runtime, options: PostalOptions, cache: Path) -> tuple[str, SourceRecord]:
     """Return the rows of the official workbook as CSV text, with its source record."""
-    url = args.url
+    url = options.url
     if not url:
         listing = curl(runtime, POSTALPRO, capture_output=True, text=True).stdout
         match = re.search(r'href="([^"]+/zip_locale_detail\.xlsx)"', listing, re.I)
@@ -365,35 +379,36 @@ def postal_workbook(runtime, args, cache):
         url = urljoin(POSTALPRO, match[1])
     if urlparse(url).netloc != "postalpro.usps.com" or not url.startswith("https://"):
         raise ValueError("Use the official HTTPS PostalPro workbook URL")
-    path, source = fetch(runtime, url, cache, args.offline)
+    source = fetch(runtime, url, cache, options.offline)
     converted = runtime.run([
         "docker", "run", "--rm", "--network", "none",
         "--mount", f"type=bind,source={cache},target=/inputs,readonly",
-        GDAL, "ogr2ogr", "-f", "CSV", "/vsistdout/", f"/inputs/{path.name}", "ZIP_Locale",
+        GDAL, "ogr2ogr", "-f", "CSV", "/vsistdout/", f"/inputs/{source.path.name}", "ZIP_Locale",
         "-oo", "HEADERS=FORCE", "-oo", "FIELD_TYPES=STRING",
     ], check=True, capture_output=True, text=True)
-    return converted.stdout, source
+    return converted.stdout, source.record()
 
 
-def load_postal(runtime, args):
-    if args.file:
-        content, source = args.file.read_text(encoding="utf-8-sig"), {"file": str(args.file)}
+def load_postal(runtime: Runtime, options: PostalOptions) -> None:
+    source: SourceRecord
+    if options.file:
+        content, source = options.file.read_text(encoding="utf-8-sig"), {"file": str(options.file)}
     else:
-        cache = args.cache.resolve()
+        cache = options.cache.resolve()
         with locked_cache(cache):
-            content, source = postal_workbook(runtime, args, cache)
+            content, source = postal_workbook(runtime, options, cache)
     records = list(read_postal_codes(io.StringIO(content, newline="")))
     _, database = connect(runtime)
     follow_up = FollowUp()
     with open_loader(runtime, database, follow_up) as loader:
         count = loader.replace_postal_codes(records)
-    print(json.dumps({**source, "zip_locale_rows": count}, indent=2))
+    show_result({**source, "zip_locale_rows": count})
     follow_up.report("The ZIP codes are loaded")
 
 
-def read_sales_taxes(paths):
+def read_sales_taxes(paths: Iterable[Path]) -> list[Record]:
     """Return one record for each ZIP code and tax region. The last file row wins."""
-    records = {}
+    records: dict[tuple[object, object], Record] = {}
     for path in paths:
         with path.open(encoding="utf-8-sig", newline="") as lines:
             rows = csv.reader(lines)
@@ -410,28 +425,28 @@ def read_sales_taxes(paths):
     return list(records.values())
 
 
-def load_sales_taxes(runtime, args):
-    paths = sorted(args.directory.glob("*.csv"))
+def load_sales_taxes(runtime: Runtime, options: SalesTaxOptions) -> None:
+    paths = sorted(options.directory.glob("*.csv"))
     if not paths:
-        raise ValueError(f"No tax CSV files found in {args.directory}")
+        raise ValueError(f"No tax CSV files found in {options.directory}")
     records = read_sales_taxes(paths)
     _, database = connect(runtime)
     follow_up = FollowUp()
     with open_loader(runtime, database, follow_up) as loader:
         count = loader.replace_sales_taxes(records)
-    print(json.dumps({"files": len(paths), "sales_tax_rows": count}, indent=2))
+    show_result({"files": len(paths), "sales_tax_rows": count})
     follow_up.report("The sales taxes are loaded")
 
 
-def show_status(database):
+def show_status(database: MapDatabase) -> None:
     status = database.read_status()
     if status is None:
-        print("No map data is published. Run the refresh first.")
+        LOGGER.warning("No map data is published. Run the refresh first.")
     else:
-        print(json.dumps(status, indent=2, default=str))
+        show_result(status)
 
 
-def geocoder_status(runtime, replication_url):
+def geocoder_status(runtime: Runtime, options: GeocoderStatusOptions) -> None:
     response = runtime.run(
         [*COMPOSE, "exec", "-T", "nominatim", "curl", "-fsS",
          "http://127.0.0.1:8080/status?format=json"], check=True, capture_output=True, text=True,
@@ -439,69 +454,42 @@ def geocoder_status(runtime, replication_url):
     status = json.loads(response.stdout)
     if status.get("status") != 0:
         raise ValueError(f"Nominatim reported {status.get('message', 'an error')}")
-    source = curl(runtime, replication_url.rstrip("/") + "/state.txt", capture_output=True, text=True).stdout
+    source = curl(runtime, options.replication_url.rstrip("/") + "/state.txt", capture_output=True, text=True).stdout
     upstream = next((line.partition("=")[2].replace("\\:", ":")
                      for line in source.splitlines() if line.startswith("timestamp=")), None)
     if upstream is None:
         raise ValueError("The OSM replication server returned no update timestamp")
-    print(json.dumps({"geocoder_data_updated": status["data_updated"], "upstream_through": upstream}, indent=2))
+    show_result({"geocoder_data_updated": status["data_updated"], "upstream_through": upstream})
 
 
-def parse_arguments(arguments):
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("prepare", help="create or update the tables of the map database")
-    load = commands.add_parser("run", help="fetch, load, validate and publish map data")
-    load.add_argument("--cache", type=Path, default=DATA / "src/refresh-cache")
-    load.add_argument("--from-year", type=int, default=2014)
-    load.add_argument("--through-year", type=int)
-    load.add_argument("--tiger-year", type=int)
-    load.add_argument("--offline", action="store_true", help="use files already in the cache")
-    tiles = commands.add_parser("tiles", help="build a versioned bundle for TileServer GL")
-    tiles.add_argument("--cache", type=Path, default=DATA / "src/refresh-cache")
-    tiles.add_argument("--tiger-year", type=int)
-    tiles.add_argument("--offline", action="store_true")
-    tiles.add_argument("--output", type=Path, required=True)
-    postal = commands.add_parser("postal", help="load the current PostalPro ZIP Locale workbook")
-    postal.add_argument("--cache", type=Path, default=DATA / "src/refresh-cache")
-    postal.add_argument("--url", help="use a recorded PostalPro workbook URL")
-    postal.add_argument("--offline", action="store_true")
-    postal.add_argument("--file", type=Path, help="load a CSV copy of the workbook, such as data/us_zip_codes.csv")
-    taxes = commands.add_parser("sales-tax", help="load the Avalara ZIP code CSV files")
-    source_data = Path(os.environ.get("MOVING_MAP_DATA", DATA))
-    taxes.add_argument("--directory", type=Path, default=source_data / "src/TAXRATES_ZIP5")
-    commands.add_parser("status", help="report the active data's coverage")
-    geocoder = commands.add_parser("geocoder-status", help="compare the geocoder with its OSM feed")
-    geocoder.add_argument("--replication-url", default=OSM_REPLICATION)
-    args = parser.parse_args(arguments)
-    if args.command == "run" and args.offline and (args.through_year is None or args.tiger_year is None):
-        parser.error("--offline requires --through-year and --tiger-year")
-    if args.command == "tiles" and args.offline and args.tiger_year is None:
-        parser.error("tiles --offline requires --tiger-year")
-    if args.command == "postal" and args.offline and not args.url:
-        parser.error("postal --offline requires --url")
-    if args.command == "postal" and args.file and (args.url or args.offline):
-        parser.error("postal --file cannot be used with --url or --offline")
-    return args
+def main(runtime: Runtime, arguments: Sequence[str]) -> None:
+    match parse_arguments(__doc__, arguments):
+        case PrepareOptions():
+            prepare(runtime)
+        case RefreshOptions() as options:
+            refresh(runtime, options)
+        case TileOptions() as options:
+            build_tiles(runtime, options)
+        case PostalOptions() as options:
+            load_postal(runtime, options)
+        case SalesTaxOptions() as options:
+            load_sales_taxes(runtime, options)
+        case StatusOptions():
+            show_status(connect(runtime)[1])
+        case GeocoderStatusOptions() as options:
+            geocoder_status(runtime, options)
 
 
-def main(runtime, arguments):
-    args = parse_arguments(arguments)
-    commands = {
-        "prepare": lambda: prepare(runtime),
-        "run": lambda: refresh(runtime, args),
-        "tiles": lambda: build_tiles(runtime, args),
-        "postal": lambda: load_postal(runtime, args),
-        "sales-tax": lambda: load_sales_taxes(runtime, args),
-        "status": lambda: show_status(connect(runtime)[1]),
-        "geocoder-status": lambda: geocoder_status(runtime, args.replication_url),
-    }
-    commands[args.command]()
+def configure_logging() -> None:
+    """Write the progress of the commands to standard error, with only the warnings of the libraries."""
+    logging.basicConfig(format="%(message)s")
+    logging.getLogger("moving_map").setLevel(logging.INFO)
 
 
 if __name__ == "__main__":
+    configure_logging()
     try:
         main(SYSTEM_RUNTIME, sys.argv[1:])
     except (ValueError, OSError, subprocess.CalledProcessError, MapDatabaseError, SQLAlchemyError) as error:
-        print(f"{Path(sys.argv[0]).name} failed: {error}", file=sys.stderr)
+        LOGGER.error("%s failed: %s", Path(sys.argv[0]).name, error)
         sys.exit(1)

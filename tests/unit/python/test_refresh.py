@@ -1,9 +1,9 @@
 """Refresh commands work with controlled processes, sources, and dates."""
 
-import argparse
 import datetime as dt
 import gzip
 import json
+import logging
 import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 import refresh
+from command_options import GeocoderStatusOptions, PostalOptions, RefreshOptions, TileOptions
 from map_database.errors import MapDatabaseError
 from map_database.models import Country, UsCounty
 from tile_archive import Tile, write_archive
@@ -151,21 +152,22 @@ def write_weather(path, *rows):
 
 def refresh_options(cache, **changes):
     options = dict(cache=cache, from_year=2025, through_year=2025, tiger_year=2025, offline=True)
-    return argparse.Namespace(**{**options, **changes})
+    return RefreshOptions(**{**options, **changes})
 
 
 def tile_options(cache, output, **changes):
     options = dict(cache=cache, output=output, tiger_year=2025, offline=True)
-    return argparse.Namespace(**{**options, **changes})
+    return TileOptions(**{**options, **changes})
 
 
 def postal_options(cache, **changes):
     options = dict(cache=cache, url=POSTAL_URL, offline=True, file=None)
-    return argparse.Namespace(**{**options, **changes})
+    return PostalOptions(**{**options, **changes})
 
 
 @pytest.fixture
-def system():
+def system(caplog):
+    caplog.set_level(logging.INFO, "moving_map")
     return FakeSystem()
 
 
@@ -199,16 +201,17 @@ def test_latest_year_rejects_a_listing_without_releases(system):
 
 def test_fetch_stores_a_new_source_and_describes_it(system, tmp_path):
     system.downloads["https://example.test/source.csv"] = b"content"
-    path, record = refresh.fetch(system.runtime, "https://example.test/source.csv", tmp_path, False, 2025)
-    assert path.read_bytes() == b"content"
+    source = refresh.fetch(system.runtime, "https://example.test/source.csv", tmp_path, False, 2025)
+    record = source.record()
+    assert source.path.read_bytes() == b"content"
     assert record.pop("source_modified_utc").endswith("+00:00")
     assert record == {"url": "https://example.test/source.csv", "bytes": 7, "release_year": 2025}
 
 
 def test_fetch_keeps_the_cached_source_when_it_is_current(system, tmp_path):
     (tmp_path / "source.csv").write_bytes(b"cached")
-    path, _ = refresh.fetch(system.runtime, "https://example.test/source.csv", tmp_path, False)
-    assert path.read_bytes() == b"cached"
+    source = refresh.fetch(system.runtime, "https://example.test/source.csv", tmp_path, False)
+    assert source.path.read_bytes() == b"cached"
     assert "--time-cond" in system.commands[0]
 
 
@@ -271,7 +274,7 @@ def test_a_damaged_archive_stops_the_load(system, tmp_path, damage):
         station_days(system, archive)
 
 
-def test_refresh_loads_every_source_and_publishes_once(system, cached_sources, boundary_reads, capsys):
+def test_refresh_loads_every_source_and_publishes_once(system, cached_sources, boundary_reads, capsys, caplog):
     refresh.refresh(system.runtime, refresh_options(cached_sources))
     database = system.database
     assert {model for model in database.loaded if isinstance(model, type)} == {
@@ -283,13 +286,17 @@ def test_refresh_loads_every_source_and_publishes_once(system, cached_sources, b
     assert tiger_year == 2025
     assert sources["2025.csv.gz"]["release_year"] == 2025
     assert "release_year" not in sources["ne_10m_admin_0_countries.zip"]
-    assert '"observation_end": "2025-01-01"' in capsys.readouterr().out
+    # Standard output holds only the result, so other programs can read it.
+    assert json.loads(capsys.readouterr().out)["observation_end"] == "2025-01-01"
+    assert "Loading tl_2025_us_county.zip into us_counties" in caplog.messages
+    assert "Loading daily temperatures for 2025" in caplog.messages
 
 
 def test_refresh_uses_the_newest_releases_by_default(system, cached_sources, boundary_reads):
     system.pages[f"{refresh.NOAA}/by_year/"] = 'href="2025.csv.gz"'
     system.pages[f"{refresh.TIGER}/"] = 'href="TIGER2025/"'
-    refresh.refresh(system.runtime, refresh_options(cached_sources, through_year=None, tiger_year=None))
+    refresh.refresh(system.runtime, refresh_options(
+        cached_sources, through_year=None, tiger_year=None, offline=False))
     assert system.database.published[0][0] == 2025
 
 
@@ -309,13 +316,13 @@ def test_failure_after_publication_says_that_the_data_is_published(system, cache
 
 
 @pytest.mark.parametrize("pending", [[], ["baseline"]])
-def test_prepare_always_reloads_a_running_tile_service(system, pending, capsys):
+def test_prepare_always_reloads_a_running_tile_service(system, pending, caplog):
     system.database.pending = pending
     system.tile_service = "[::1]:7800"
     system.pages["http://[::1]:7800/index.json"] = "{}"
     refresh.main(system.runtime, ["prepare"])
     assert system.commands[-1][-2:] == ["--retry-all-errors", "http://[::1]:7800/index.json"]
-    assert ("Applied migrations: baseline" in capsys.readouterr().out) == bool(pending)
+    assert ("Applied migrations: baseline" in caplog.messages) == bool(pending)
 
 
 def test_prepare_works_without_a_published_tile_service(system):
@@ -377,6 +384,12 @@ def test_tile_layers_use_the_same_names_as_the_database_layers(system, cached_so
 def test_the_default_tile_configuration_uses_the_release_names():
     configuration = json.loads((refresh.DATA / "config.json").read_text())
     assert set(configuration["data"]) == {name for name, *_ in refresh.TILESETS}
+
+
+def test_tile_release_rejects_an_unsupported_census_year(system, tmp_path):
+    with pytest.raises(ValueError, match="TIGER year"):
+        refresh.build_tiles(system.runtime, tile_options(tmp_path, tmp_path / "release", tiger_year=2027))
+    assert system.commands == []
 
 
 def test_tile_release_never_replaces_an_existing_release(system, tmp_path):
@@ -444,7 +457,7 @@ def test_postal_source_must_be_official_and_linked(system, tmp_path):
         refresh.load_postal(system.runtime, postal_options(tmp_path, url="https://example.test/a.xlsx"))
     system.pages[refresh.POSTALPRO] = "maintenance"
     with pytest.raises(ValueError, match="No ZIP Locale workbook"):
-        refresh.load_postal(system.runtime, postal_options(tmp_path, url=None))
+        refresh.load_postal(system.runtime, postal_options(tmp_path, url=None, offline=False))
 
 
 def tax_file(tmp_path, *rows, header=",".join(refresh.TAX_COLUMNS)):
@@ -514,7 +527,7 @@ def test_geocoder_status_reports_an_unusable_answer(system, response, message):
     system.geocoder_response = json.dumps(response)
     system.pages["https://example.test/state.txt"] = "sequenceNumber=1\n"
     with pytest.raises(ValueError, match=message):
-        refresh.geocoder_status(system.runtime, "https://example.test")
+        refresh.geocoder_status(system.runtime, GeocoderStatusOptions("https://example.test"))
 
 
 def test_status_command_reports_the_published_coverage(system, capsys):
@@ -522,10 +535,10 @@ def test_status_command_reports_the_published_coverage(system, capsys):
     assert json.loads(capsys.readouterr().out) == {"tiger_year": 2025, "observation_end": "2025-01-01"}
 
 
-def test_status_command_reports_an_empty_map(system, capsys):
+def test_status_command_reports_an_empty_map(system, caplog):
     system.database.status = None
     refresh.main(system.runtime, ["status"])
-    assert "No map data is published" in capsys.readouterr().out
+    assert caplog.messages == ["No map data is published. Run the refresh first."]
 
 
 @pytest.mark.parametrize(

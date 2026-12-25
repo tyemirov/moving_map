@@ -1,7 +1,12 @@
 """Build the weather layer from the published stations and observations."""
 
-from sqlalchemy import Index, Integer, Numeric, cast, distinct, exists, func, not_, select
+from typing import Any
+
+from sqlalchemy import (
+    FromClause, Index, Integer, Numeric, Select, Table, cast, distinct, exists, func, not_, select,
+)
 from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateTableAs
 
 from .geometry import WEB_MERCATOR, WGS84, StoredGeometry
@@ -16,7 +21,7 @@ LATITUDE_LIMIT = 85
 PROJECTED = StoredGeometry(srid=WEB_MERCATOR)
 
 
-def create_temporary(session, name, query, spatial=False):
+def create_temporary(session: Session, name: str, query: Select[Any], spatial: bool = False) -> Table:
     """Store the rows of a query for the rest of the session and return the new table."""
     creation = CreateTableAs(query, name, temporary=True)
     session.execute(creation)
@@ -25,14 +30,14 @@ def create_temporary(session, name, query, spatial=False):
     return creation.table
 
 
-def outline_query():
+def outline_query() -> Select[Any]:
     polygons = func.ST_CollectionExtract(func.ST_MakeValid(Country.geom), POLYGONS)
     return select(
         func.ST_Subdivide(func.ST_Transform(polygons, WEB_MERCATOR), type_=PROJECTED).label("geom")
     ).where(Country.adm0_a3 == "USA")
 
 
-def sites_query(outline):
+def sites_query(outline: FromClause) -> Select[Any]:
     """Select one station for each site. Several NOAA station IDs can share a site.
 
     The station with the most observations wins, then the first station ID, so the areas are repeatable.
@@ -55,7 +60,7 @@ def sites_query(outline):
     )
 
 
-def areas_query(outline, sites):
+def areas_query(outline: FromClause, sites: FromClause) -> Select[Any]:
     """Give each site the part of the outline that is nearest to it."""
     extent = select(cast(func.ST_Extent(outline.c.geom), StoredGeometry(srid=-1))).scalar_subquery()
     diagram = func.ST_VoronoiPolygons(func.ST_Collect(sites.c.geom), 0.0, extent)
@@ -72,7 +77,7 @@ def areas_query(outline, sites):
     return select(merged.c.station_id, area.label("geom")).where(not_(func.ST_IsEmpty(merged.c.geom)))
 
 
-def days_query():
+def days_query() -> Select[Any]:
     """Average the matching days per year of each station. Stations without a matching day have no row."""
     days_per_year = cast(func.count(), Numeric) / func.count(distinct(TemperatureObservation.observation_year))
     matching_days = (

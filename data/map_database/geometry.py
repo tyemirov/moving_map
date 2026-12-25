@@ -1,5 +1,7 @@
 """The geometry column type of the map database."""
 
+from typing import Any
+
 from geoalchemy2 import Geometry
 
 WGS84 = 4326
@@ -11,8 +13,8 @@ class StoredGeometry(Geometry):
 
     cache_ok = True
 
-    def __init__(self, geometry_type="GEOMETRY", srid=WGS84, **options):
+    def __init__(self, geometry_type: str = "GEOMETRY", srid: int = WGS84, **options: Any) -> None:
         super().__init__(geometry_type, srid, **{**options, "spatial_index": False})
 
-    def column_expression(self, column):
+    def column_expression(self, column: Any) -> Any:
         return column

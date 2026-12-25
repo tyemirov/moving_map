@@ -1,5 +1,8 @@
 """The MBTiles archives that TileServer GL reads."""
 
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+
 from sqlalchemy import Integer, LargeBinary, Text, URL, create_engine, exists, select
 from sqlalchemy.orm import DeclarativeBase, Session, mapped_column
 
@@ -28,16 +31,16 @@ class TileMetadata(ArchiveBase):
     value = mapped_column(Text)
 
 
-def has_tiles(path):
+def has_tiles(path: Path) -> bool:
     engine = create_engine(URL.create("sqlite+pysqlite", database=path.resolve().as_uri(), query={"mode": "ro", "uri": "true"}))
     try:
         with Session(engine) as session:
-            return session.scalar(select(exists(select(Tile.zoom_level))))
+            return bool(session.scalar(select(exists(select(Tile.zoom_level)))))
     finally:
         engine.dispose()
 
 
-def write_archive(path, tiles, metadata):
+def write_archive(path: Path, tiles: Iterable[Tile], metadata: Mapping[str, str]) -> None:
     engine = create_engine(URL.create("sqlite+pysqlite", database=str(path)))
     try:
         ArchiveBase.metadata.create_all(engine)

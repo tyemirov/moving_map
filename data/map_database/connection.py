@@ -2,7 +2,9 @@
 
 import json
 import subprocess
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from typing import Any, TypeAlias
 
 from sqlalchemy import URL
 
@@ -10,6 +12,8 @@ from .errors import MapDatabaseError
 
 SERVICE = "timescale"
 DATABASE_PORT = 5432
+
+RunProcess: TypeAlias = Callable[..., subprocess.CompletedProcess[Any]]
 
 
 @dataclass(frozen=True)
@@ -23,11 +27,11 @@ class ConnectionSettings:
     password: str = field(repr=False)
 
     @property
-    def url(self):
+    def url(self) -> URL:
         return URL.create("postgresql+psycopg", self.user, self.password, self.host, self.port, self.database)
 
 
-def published_address(run, compose, service, port):
+def published_address(run: RunProcess, compose: Sequence[str], service: str, port: int) -> tuple[str, int] | None:
     """Return the host and port of a running service, or None when the project does not run or publish it."""
     running = run([*compose, "ps", "--services", "--status", "running"], check=True, stdout=subprocess.PIPE, text=True)
     if service not in running.stdout.split():
@@ -39,7 +43,7 @@ def published_address(run, compose, service, port):
     return host.strip("[]"), int(published)
 
 
-def read_connection_settings(run, compose):
+def read_connection_settings(run: RunProcess, compose: Sequence[str]) -> ConnectionSettings:
     configuration = json.loads(
         run([*compose, "config", "--format", "json"], check=True, stdout=subprocess.PIPE, text=True).stdout
     )

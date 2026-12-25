@@ -1,14 +1,18 @@
 """Load new map data into temporary tables and publish it in one transaction."""
 
+import datetime as dt
+from collections.abc import Iterable, Mapping, Sequence
 from itertools import islice
+from typing import Any, TypeAlias, TypedDict
 
-from sqlalchemy import Text, and_, bindparam, delete, exists, func, insert, not_, or_, select, update
+from sqlalchemy import FromClause, Insert, Table, Text, and_, bindparam, delete, exists, func, insert, not_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as upsert
+from sqlalchemy.orm import Session
 
 from .errors import MapDatabaseError
 from .geometry import WGS84, StoredGeometry
 from .models import (
-    CENTROIDS, Country, MapRefreshStatus, PostalCode, SalesTax, TemperatureObservation, UsCounty, UsZipcode,
+    CENTROIDS, Base, Country, MapRefreshStatus, PostalCode, SalesTax, TemperatureObservation, UsCounty, UsZipcode,
     WeatherStation, WeatherStationArea, WeatherStationDays,
 )
 from .weather import areas_query, create_temporary, days_query, outline_query, sites_query
@@ -17,8 +21,21 @@ BOUNDARY_BATCH = 100
 RECORD_BATCH = 20_000
 OPTIONAL_LAYER = Country
 
+# One row to load: a value for each column.
+Record: TypeAlias = dict[str, object]
 
-def insert_batches(session, statement, rows, batch_size):
+
+class StationDay(TypedDict):
+    """The extreme temperatures of one station and date, in tenths of a degree Celsius."""
+
+    station_id: str
+    observation_date: dt.date
+    observation_year: int
+    tmax: int
+    tmin: int
+
+
+def insert_batches(session: Session, statement: Insert, rows: Iterable[Mapping[str, Any]], batch_size: int) -> int:
     """Insert the rows without holding all of them in memory, and return their number."""
     remaining = iter(rows)
     count = 0
@@ -28,7 +45,7 @@ def insert_batches(session, statement, rows, batch_size):
     return count
 
 
-def merge(session, model, source):
+def merge(session: Session, model: type[Base], source: FromClause) -> None:
     """Make a table hold exactly the source rows, and write only the rows that differ."""
     table = model.__table__
     names = table.columns.keys()
@@ -52,21 +69,21 @@ class MapLoader:
     The session holds the temporary tables, so it must keep one connection.
     """
 
-    def __init__(self, session, applied_migrations):
+    def __init__(self, session: Session, applied_migrations: Sequence[str]) -> None:
         self.session = session
         self.applied_migrations = applied_migrations
-        self.staged = {}
-        self.reading_tables = []
+        self.staged: dict[type[Base], Table] = {}
+        self.reading_tables: list[Table] = []
 
-    def stored_years(self):
+    def stored_years(self) -> list[int]:
         with self.session.begin():
             return sorted(self.session.scalars(select(TemperatureObservation.observation_year).distinct()))
 
-    def _stage(self, model, name=None):
+    def _stage(self, model: type[Base], name: str | None = None) -> Table:
         name = name or f"staged_{model.__table__.name}"
         return create_temporary(self.session, name, select(*model.__table__.columns).limit(0))
 
-    def _stage_shapes(self, model, records, batch_size):
+    def _stage_shapes(self, model: type[Base], records: Iterable[Mapping[str, Any]], batch_size: int) -> int:
         """Load records that have the fields of the model and a shape as well-known text."""
         with self.session.begin():
             table = self._stage(model)
@@ -75,15 +92,15 @@ class MapLoader:
         self.staged[model] = table
         return count
 
-    def stage_stations(self, stations):
+    def stage_stations(self, stations: Iterable[Mapping[str, Any]]) -> None:
         located = ({**station, "shape": f"POINT({station['longitude']} {station['latitude']})"} for station in stations)
         if not self._stage_shapes(WeatherStation, located, RECORD_BATCH):
             raise MapDatabaseError("The station list has no stations in the United States")
 
-    def stage_boundary(self, model, records):
+    def stage_boundary(self, model: type[Base], records: Iterable[Record]) -> None:
         self._stage_shapes(model, records, BOUNDARY_BATCH)
 
-    def stage_readings(self, year, readings):
+    def stage_readings(self, year: int, readings: Iterable[StationDay]) -> None:
         """Load the partial station days of one year. The same day can occur more than once."""
         with self.session.begin():
             table = self._stage(TemperatureObservation, f"staged_readings_{year}")
@@ -92,7 +109,7 @@ class MapLoader:
             raise MapDatabaseError(f"No quality-checked U.S. temperature readings in {year}")
         self.reading_tables.append(table)
 
-    def _stage_observations(self):
+    def _stage_observations(self) -> None:
         """Combine the partial station days of all years."""
         table = self._stage(TemperatureObservation)
         for readings in self.reading_tables:
@@ -103,7 +120,7 @@ class MapLoader:
             ))
         self.staged[TemperatureObservation] = table
 
-    def publish(self, tiger_year, sources):
+    def publish(self, tiger_year: int, sources: Mapping[str, Mapping[str, object]]) -> None:
         """Replace the served map with the staged data, or leave it unchanged after a failure."""
         with self.session.begin():
             self._stage_observations()
@@ -116,13 +133,13 @@ class MapLoader:
             self._check_layers()
             self._publish_status(tiger_year, sources)
 
-    def _reject_older_observations(self):
+    def _reject_older_observations(self) -> None:
         staged_end = self.session.scalar(select(func.max(self.staged[TemperatureObservation].c.observation_date)))
         published_end = self.session.scalar(select(MapRefreshStatus.observation_end))
         if published_end is not None and staged_end < published_end:
             raise MapDatabaseError("The refresh would move weather data backwards")
 
-    def _publish_centroids(self):
+    def _publish_centroids(self) -> None:
         for centroid, boundary, label in CENTROIDS:
             point = func.ST_Centroid(boundary.geom, type_=StoredGeometry("POINT"))
             name = centroid.__table__.columns.keys()[-1]
@@ -130,14 +147,14 @@ class MapLoader:
                 boundary.gid, point.label("geom"), boundary.__table__.c[label].label(name),
             ).subquery())
 
-    def _publish_weather(self):
+    def _publish_weather(self) -> None:
         outline = create_temporary(self.session, "weather_outline", outline_query(), spatial=True)
         sites = create_temporary(self.session, "weather_sites", sites_query(outline), spatial=True)
         areas = create_temporary(self.session, "weather_areas", areas_query(outline, sites))
         merge(self.session, WeatherStationArea, areas)
         publish_weather_days(self.session)
 
-    def _check_layers(self):
+    def _check_layers(self) -> None:
         required = [model for model in self.staged if model is not OPTIONAL_LAYER] + [WeatherStationArea]
         for model in required:
             if not self.session.scalar(select(exists(select(*model.__table__.primary_key.columns)))):
@@ -146,7 +163,7 @@ class MapLoader:
         if self.session.scalar(select(exists().where(or_(func.ST_IsEmpty(area), not_(func.ST_IsValid(area)))))):
             raise MapDatabaseError("The weather layer has invalid geometry")
 
-    def _publish_status(self, tiger_year, sources):
+    def _publish_status(self, tiger_year: int, sources: Mapping[str, Mapping[str, object]]) -> None:
         day = TemperatureObservation.observation_date
         rows, start, end = self.session.execute(select(func.count(), func.min(day), func.max(day))).one()
         status = self.session.get(MapRefreshStatus, True) or MapRefreshStatus(singleton=True)
@@ -160,7 +177,7 @@ class MapLoader:
         status.sources = sources
         self.session.add(status)
 
-    def replace_postal_codes(self, records):
+    def replace_postal_codes(self, records: Iterable[Record]) -> int:
         """Replace the ZIP code records and return their number."""
         with self.session.begin():
             self.session.execute(delete(PostalCode))
@@ -170,7 +187,7 @@ class MapLoader:
                 raise MapDatabaseError("No ZIP code records found")
         return count
 
-    def replace_sales_taxes(self, records):
+    def replace_sales_taxes(self, records: Iterable[Record]) -> int:
         """Replace the sales tax records, add the shape of each ZIP code, and return their number."""
         with self.session.begin():
             if not self.session.scalar(select(exists(select(UsZipcode.gid)))):
@@ -187,5 +204,5 @@ class MapLoader:
         return count
 
 
-def publish_weather_days(session):
+def publish_weather_days(session: Session) -> None:
     merge(session, WeatherStationDays, days_query().subquery())
