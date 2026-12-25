@@ -24,7 +24,7 @@ Format: `- [ ] [B042] (P1) {I007} Title`
 
 ## Improvements
 
-- [ ] [I009] (P0) Make Moving Map compliant with MPR Lab governance
+- [x] [I009] (P0) Make Moving Map compliant with MPR Lab governance
   Goal:
   Complete every change that Moving Map needs to meet the MPR Lab standards in one run.
 
@@ -57,6 +57,10 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   - Every issue in the phase list is closed with its own validation evidence.
   - The Governor check and `git diff --check` pass.
   - The final audit finds no open gap. A clean Governor check alone does not satisfy this item.
+
+  Result:
+  - Every issue in the phase list is closed, and each phase has a merged pull request.
+  - The final audit in `docs/governance-gaps.md` finds no open gap in the source. R3 and R4 take effect in production with the first deployment, which `F002` tracks.
 
 - [x] [I001] (P0) Add root make targets and a unit suite
   Goal:
