@@ -336,7 +336,7 @@ Format: `- [ ] [B042] (P1) {I007} Title`
 
 ## Features
 
-- [ ] [F001] (P1) {P001,I002} Add release and deployment through FWD
+- [!] [F001] (P1) {P001,I002} Add release and deployment through FWD
   Goal:
   Release and deploy Moving Map with `make deploy`.
 
@@ -344,11 +344,21 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   - Complete R1 to R4 in `docs/governance-gaps.md`.
   - Add `make deploy` and delegate it to `fwd deploy --app-root`.
   - Deploy the tile servers, TimescaleDB, and Nominatim on the `computercat` group, and the static frontend on GitHub Pages. Serve them at `movingmap-api.tyemirov.net` and `movingmap.tyemirov.net`, respectively.
-  - Confirm that FWD can declare the loop devices and the `SYS_ADMIN` capability that the Btrfs geocoder image needs. If it cannot, select another storage layout.
+  - Select a storage layout for the geocoder. FWD cannot declare the loop devices and the `SYS_ADMIN` capability that the Btrfs image needs.
   - Run `data/refresh.py prepare` on the production database in every deployment, before the new services start. Stop the deployment and report the failed migration if one does not apply.
   - Make each schema or data change to the production database a tracked Python migration in `data/map_database/migrations/versions`.
   - Use calendar versioning.
   - Keep production activation outside this issue.
+  - Set the `service-origin` value of the published page to `https://movingmap-api.tyemirov.net`. The page already supports it. Each response of the services must have exactly one `Access-Control-Allow-Origin` header.
+
+  Findings from FWD v9.3.56:
+  - A service accepts only named volumes. The manifest check rejects `cap_add`, `devices`, `privileged`, and `shm_size` as unknown fields.
+  - An existing named volume can refer to a directory that the host mounts from the Btrfs image. This keeps the image without the container capability.
+  - TimescaleDB and Nominatim now use `shm_size: 4g`. In production, their PostgreSQL configuration must work without it.
+  - A service always restarts, and the manifest has no one-time job. A service that uses the map database must run the migrations itself before it starts, so that a failure stops its readiness check.
+
+  Blocked:
+  - `fwd` is not installed on this computer, and the operator directory `~/.config/fwd` does not exist. The owner must run `fwd install` and supply the inventory and the private inputs. Without them, `fwd app-plan-release` cannot run.
 
   Validation:
   - The Governor check accepts the manifest.
@@ -369,13 +379,23 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   Validation:
   - The decision identifies every delivery target that `F001` declares.
 
-- [ ] [P002] (P1) Decide what to keep from the primary checkout
+- [x] [P002] (P1) Decide what to keep from the primary checkout
   Goal:
   Decide which uncommitted work to keep, so that `master` can return to the primary checkout.
 
   Requirements:
-  - Review the 15 files whose contents exist in no commit or stash.
+  - Review the files whose contents exist in no commit or stash. A comparison on December 24, 2026 found 17.
   - Delete or replace nothing without the owner's approval.
+
+  - Decided December 24, 2026: the owner discarded all 17 files. The primary checkout is on `master`.
+  - The separate `images/CrunchyData/pg_tileserv` repository was not part of the comparison and is unchanged. It has an untracked `config/config.toml` and a renamed theme directory.
+
+  Findings about the 17 files:
+  - Ten files differ from commit `6b0a4c5` only in spaces and empty lines: `data/scripts/common.sh`, the three `create_temperature_observations*.sh` scripts, `denormalize_us_weather_data.sh`, the two `upload_us_weather_observations*.sh` scripts, and `Dockerfile`, `postgresql.conf`, and `postgresql copy.conf` in `images/timescale`.
+  - `get_ws_days_by_temp_observations_range.sql` is an older version of the function in commit `ae99d10`. The `weather_station_days` table replaces both.
+  - `mapConfig.js` has the weather layer turned off. `master` shows it.
+  - `docker-compose.yml`, `nginx.conf`, `stop.sh`, and `Dockerfile.postgis.16` are older versions of files in `master`.
+  - `images/timescale/start.sh` starts a container by hand. `make up` replaces it.
 
   Validation:
   - Each file has a recorded decision to keep or discard it.

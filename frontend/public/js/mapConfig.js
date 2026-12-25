@@ -1,9 +1,12 @@
 // @ts-check
 
-// Define common paths to avoid repetition
-const vectorServer = new URL("/pg_tileserv/", window.location.origin).href;
-const fontServer = new URL("/tileserver/", window.location.origin).href;
-const nominatimServer = new URL("/nominatim/", window.location.origin).href;
+const serviceOrigin = new URL(
+  /** @type {HTMLMetaElement} */ (document.querySelector('meta[name="service-origin"]')).content,
+  window.location.origin,
+);
+const vectorServer = new URL("/pg_tileserv/", serviceOrigin).href;
+const fontServer = new URL("/tileserver/", serviceOrigin).href;
+const nominatimServer = new URL("/nominatim/", serviceOrigin).href;
 
 // Source names
 const sourceNames = {

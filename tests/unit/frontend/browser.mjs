@@ -97,11 +97,12 @@ function createElement() {
 }
 
 /** Install the globals that index.html supplies. */
-export function installBrowser() {
+export function installBrowser({ serviceOrigin = "/" } = {}) {
   const elements = { "zoom-level": { textContent: "" }, notice: { textContent: "", hidden: true } };
   const page = Object.assign(new FakeEventTarget(), { location: { origin: "https://map.test" } });
   const view = Object.assign(new FakeEventTarget(), {
     createElement, getElementById: (id) => elements[id], visibilityState: "visible",
+    querySelector: (selector) => (selector === 'meta[name="service-origin"]' ? { content: serviceOrigin } : null),
   });
   const browser = {
     map: null, page, view, zoomLabel: elements["zoom-level"], notice: elements.notice, geocoderOptions: null,
