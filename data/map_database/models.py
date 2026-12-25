@@ -1,5 +1,8 @@
 """The current shape of every table that Moving Map owns."""
 
+from collections.abc import Mapping
+from typing import Any, TypeAlias
+
 from sqlalchemy import (
     BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, Double, Index, Integer, Numeric,
     PrimaryKeyConstraint, String, Table, Text, UniqueConstraint, and_, extract, true,
@@ -9,24 +12,26 @@ from sqlalchemy.orm import DeclarativeBase, mapped_column
 
 from .geometry import StoredGeometry
 
+FieldSize: TypeAlias = int | tuple[int, int]
+
 # Source fields of each boundary layer. A number is the width of a text field.
 # A pair is the precision and scale of a number field.
-COUNTY_FIELDS = {
+COUNTY_FIELDS: dict[str, FieldSize] = {
     "statefp": 2, "countyfp": 3, "countyns": 8, "geoid": 5, "geoidfq": 14, "name": 100,
     "namelsad": 100, "lsad": 2, "classfp": 2, "mtfcc": 5, "csafp": 3, "cbsafp": 5, "metdivfp": 5,
     "funcstat": 1, "aland": (14, 0), "awater": (14, 0), "intptlat": 11, "intptlon": 12,
 }
-STATE_FIELDS = {
+STATE_FIELDS: dict[str, FieldSize] = {
     "region": 2, "division": 2, "statefp": 2, "statens": 8, "geoid": 2, "geoidfq": 11, "stusps": 2,
     "name": 100, "lsad": 2, "mtfcc": 5, "funcstat": 1, "aland": (14, 0), "awater": (14, 0),
     "intptlat": 11, "intptlon": 12,
 }
-ZIP_FIELDS = {
+ZIP_FIELDS: dict[str, FieldSize] = {
     "zcta5ce20": 5, "geoid20": 5, "geoidfq20": 14, "classfp20": 2, "mtfcc20": 5, "funcstat20": 1,
     "aland20": (14, 0), "awater20": (14, 0), "intptlat20": 11, "intptlon20": 12,
 }
-COASTLINE_FIELDS = {"name": 100, "mtfcc": 5}
-COUNTRY_FIELDS = {
+COASTLINE_FIELDS: dict[str, FieldSize] = {"name": 100, "mtfcc": 5}
+COUNTRY_FIELDS: dict[str, FieldSize] = {
     "featurecla": 15, "scalerank": (1, 0), "labelrank": (2, 0), "sovereignt": 32, "sov_a3": 3,
     "adm0_dif": (1, 0), "level": (1, 0), "type": 17, "tlc": 1, "admin": 36, "adm0_a3": 3,
     "geou_dif": (1, 0), "geounit": 36, "gu_a3": 3, "su_dif": (1, 0), "subunit": 36, "su_a3": 3,
@@ -62,7 +67,7 @@ COUNTRY_FIELDS = {
 }
 
 
-def school_district_fields(code_field):
+def school_district_fields(code_field: str) -> dict[str, FieldSize]:
     return {
         "statefp": 2, code_field: 5, "geoid": 7, "geoidfq": 16, "name": 100, "lsad": 2, "lograde": 2,
         "higrade": 2, "mtfcc": 5, "sdtyp": 1, "funcstat": 1, "aland": (14, 0), "awater": (14, 0),
@@ -74,11 +79,11 @@ class Base(DeclarativeBase):
     """The base of all map database models."""
 
 
-def field_type(size):
+def field_type(size: FieldSize) -> String | Numeric[Any]:
     return String(size) if isinstance(size, int) else Numeric(*size)
 
 
-def boundary_table(name, fields, geometry_type="MULTIPOLYGON"):
+def boundary_table(name: str, fields: Mapping[str, FieldSize], geometry_type: str = "MULTIPOLYGON") -> Table:
     return Table(
         name, Base.metadata,
         Column("gid", Integer),
@@ -89,7 +94,7 @@ def boundary_table(name, fields, geometry_type="MULTIPOLYGON"):
     )
 
 
-def centroid_table(name, label):
+def centroid_table(name: str, label: Column[str]) -> Table:
     return Table(
         name, Base.metadata,
         Column("gid", Integer, primary_key=True, autoincrement=False),
