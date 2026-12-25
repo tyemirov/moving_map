@@ -33,13 +33,3 @@ run_psql() {
 execute_sql() {
     run_psql -c "$1"
 }
-
-load_weather_file() {
-    local file="$1"
-    local columns="$2"
-    local fields="$3"
-    gzip -cd -- "$file" |
-        awk -F, 'tolower(substr($1, 1, 2)) == "us"' |
-        cut -d, -f"$fields" |
-        run_psql -c "\\copy $columns FROM STDIN WITH (FORMAT csv)"
-}

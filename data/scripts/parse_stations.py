@@ -1,9 +1,5 @@
-#!/usr/bin/env python3
-
-import os
 import csv
 import re
-import sys
 
 
 def parse_stations_file(input_file, output_file):
@@ -59,19 +55,3 @@ def parse_stations_file(input_file, output_file):
                         direction if direction else "",
                     ]
                 )
-
-
-if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        print("Usage: parse_stations.py <input_file> <output_file>")
-        sys.exit(1)
-
-    INPUT_FILE = sys.argv[1]
-    OUTPUT_FILE = sys.argv[2]
-
-    if not os.path.exists(INPUT_FILE):
-        print(f"Error: Input file '{INPUT_FILE}' does not exist.")
-        sys.exit(1)
-
-    parse_stations_file(INPUT_FILE, OUTPUT_FILE)
-    print(f"CSV file generated at '{OUTPUT_FILE}'.")

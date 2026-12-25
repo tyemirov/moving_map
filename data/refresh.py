@@ -45,14 +45,14 @@ SHAPES = (
     ("UNSD", "06", "us_ca_unified_school_districts"),
 )
 
-# Keep the existing vector layer IDs for clients of the TileServer endpoints.
+# Tile archive name, Census source, vector layer ID, and maximum zoom.
 TILESETS = (
-    ("us-counties", "COUNTY", "tl_2023_us_county", 12),
-    ("us-states", "STATE", "tl_2023_us_state", 12),
-    ("us-zip-codes", "ZCTA520", "tl_2023_us_zcta520", 11),
-    ("us-coastline", "COASTLINE", "tl_2023_us_coastline", 11),
-    ("countries", None, "ne_10m_admin_0_countries", 5),
-    ("us-border", "INTERNATIONALBOUNDARY", "tl_2023_us_border", 12),
+    ("us-counties", "COUNTY", "us_counties", 12),
+    ("us-states", "STATE", "us_states", 12),
+    ("us-zip-codes", "ZCTA520", "us_zipcodes", 11),
+    ("us-coastline", "COASTLINE", "us_coastline", 11),
+    ("countries", None, "countries", 5),
+    ("us-border", "INTERNATIONALBOUNDARY", "us_border", 12),
 )
 
 
