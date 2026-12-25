@@ -8,7 +8,9 @@ import pytest
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 SUITE = REPOSITORY / "tests" / "smoke" / "run.sh"
-PROGRAMS = ("docker", "git", "npm", "npx", "node")
+# A failure here ends the map test before it waits for the geocoder.
+MAP_FIXTURE = str(SUITE.parent / "map_fixture.py")
+PROGRAMS = ("docker", "git", "npm", "npx", "node", "python")
 
 
 @pytest.fixture
@@ -23,7 +25,6 @@ def run_suite(tmp_path):
         program.write_text(
             f'#!/bin/sh\necho "{name} $*" >> "{calls}"\n'
             'case " $* " in *" ${FAILING_COMMAND:-none} "*) exit 1;; esac\n'
-            f'case " $* " in *" -f - "*) cat >> "{tmp_path / "loaded.sql"}";; esac\n'
         )
         program.chmod(0o755)
 
@@ -31,7 +32,7 @@ def run_suite(tmp_path):
         result = subprocess.run(
             ["bash", str(SUITE), *names], capture_output=True, text=True, stdin=subprocess.DEVNULL,
             env={**os.environ, "PATH": f"{programs}:{os.environ['PATH']}", "TMPDIR": str(tmp_path),
-                 "FAILING_COMMAND": failing_command},
+                 "FAILING_COMMAND": failing_command, "INTEGRATION_PYTHON": str(programs / "python")},
         )
         return result, calls.read_text().splitlines()
 
@@ -40,7 +41,7 @@ def run_suite(tmp_path):
 
 def test_the_complete_suite_runs_without_a_name(run_suite):
     result, _ = run_suite(failing_command="compose")
-    assert "Integration tests: imports refresh map\n" in result.stdout
+    assert "Integration tests: imports refresh migrations map\n" in result.stdout
 
 
 @pytest.mark.parametrize("arguments", [[], ["TESTS=refresh"]])
@@ -52,9 +53,15 @@ def test_full_ci_ignores_a_selection(monkeypatch, arguments):
     assert [line.split() for line in planned.splitlines() if "run.sh" in line] == [["bash", "tests/smoke/run.sh"]]
 
 
-def test_the_import_test_loads_the_map_fixture(run_suite, tmp_path):
-    run_suite("imports")
-    assert "CREATE TABLE us_zipcodes" in (tmp_path / "loaded.sql").read_text()
+def python_calls(calls):
+    return [call.split()[1:] for call in calls if call.startswith("python ")]
+
+
+def test_the_map_test_prepares_the_database_and_loads_the_map_fixture(run_suite):
+    _, calls = run_suite("map", failing_command=MAP_FIXTURE)
+    prepared, loaded = python_calls(calls)
+    assert prepared == [str(REPOSITORY / "data" / "refresh.py"), "prepare"]
+    assert loaded[0] == MAP_FIXTURE
 
 
 def service_calls(calls, operation):
@@ -66,21 +73,15 @@ def test_an_unknown_name_stops_the_suite_before_any_work(run_suite):
     result, calls = run_suite("refresh", "unknown")
     assert result.returncode == 2
     assert "Unknown integration test: unknown" in result.stderr
-    assert "imports refresh map" in result.stderr
+    assert "imports refresh migrations map" in result.stderr
     assert calls == []
 
 
-@pytest.mark.parametrize(
-    ("name", "message", "other_message"),
-    [
-        ("imports", "Checking valid ZIP data", "Checking the data refresh"),
-        ("refresh", "Checking the data refresh", "Checking valid ZIP data"),
-    ],
-)
-def test_a_database_test_starts_only_the_database(run_suite, name, message, other_message):
-    result, calls = run_suite(name)
-    assert message in result.stdout
-    assert other_message not in result.stdout
+@pytest.mark.parametrize("name", ["imports", "refresh", "migrations"])
+def test_a_database_test_starts_only_the_database(run_suite, name):
+    _, calls = run_suite(name)
+    (test_run,) = python_calls(calls)
+    assert test_run[-1] == str(SUITE.parent / f"test_{name}.py")
     assert service_calls(calls, "build") == [["timescale"]]
     assert [arguments[-1] for arguments in service_calls(calls, "up -d")] == ["timescale"]
     assert not any(call.startswith(("git ", "npm ", "npx ")) for call in calls)
@@ -95,7 +96,7 @@ def test_the_map_test_prepares_the_browser(run_suite, names):
 
 
 def test_the_map_test_starts_the_geocoder_with_the_database(run_suite):
-    _, calls = run_suite("map")
+    _, calls = run_suite("map", failing_command=MAP_FIXTURE)
     assert service_calls(calls, "build")[-1] == []
     assert service_calls(calls, "up -d")[0][-2:] == ["timescale", "nominatim"]
 

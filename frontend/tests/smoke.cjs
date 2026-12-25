@@ -6,7 +6,7 @@ const { chromium } = require('playwright');
 
 const origin = new URL(process.argv[2]).origin;
 const location = { latitude: 39.5, longitude: -98.5 };
-const weatherPath = '/pg_tileserv/public.get_ws_days_by_temp_range/12/927/1558.pbf';
+const weatherPath = '/pg_tileserv/public.weather_station_days/12/927/1558.pbf';
 const emptyRasterTile = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=',
     'base64',
@@ -34,7 +34,7 @@ async function checkTiles() {
     assert.equal(county.properties.namelsad, 'Fixture County');
     const glyphs = await get('/tileserver/fonts/NotoSans-Regular/0-255.pbf');
     assert.ok((await glyphs.arrayBuffer()).byteLength > 0);
-    const weather = await readTile(weatherPath, 'get_ws_days_by_temp_range');
+    const weather = await readTile(weatherPath, 'public.weather_station_days');
     assert.equal(weather.properties.avg_matching_days_per_year, 2);
     console.log('HTTPS served a county polygon, font glyphs, and the expected weather value.');
 }

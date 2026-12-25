@@ -1,57 +1,31 @@
-import csv
+"""Read the fixed-width NOAA station list."""
+
 import re
 
+DISTANCE = re.compile(r"\d+(\.\d+)?")
+DIRECTION = re.compile(r"[NESW]{1,3}")
+DESCRIPTION_LIMIT = 100
 
-def parse_stations_file(input_file, output_file):
-    with open(input_file, "r") as infile, open(output_file, "w", newline="") as csvfile:
-        writer = csv.writer(csvfile)
-        for line in infile:
-            if line.lower().startswith("us"):
-                station_id = line[0:11].strip()
-                latitude = line[12:20].strip()
-                longitude = line[21:30].strip()
-                elevation = line[31:37].strip()
-                state = line[38:40].strip()
-                rest_of_line = line[41:].strip()
 
-                # Skip if any of the mandatory fields are missing
-                if not (station_id and latitude and longitude and elevation and state):
-                    continue
-
-                # Process rest_of_line to extract location_description, distance, direction
-                parts = rest_of_line.split()
-                location_description = ""
-                distance = ""
-                direction = ""
-
-                # Check if the last two parts could be distance and direction
-                if (
-                    len(parts) >= 2
-                    and re.match(r"^\d+(\.\d+)?$", parts[-2])
-                    and re.match(r"^[NESW]{1,3}$", parts[-1])
-                ):
-                    distance = parts[-2]
-                    direction = parts[-1]
-                    location_description = " ".join(parts[:-2])
-                else:
-                    location_description = " ".join(parts)
-
-                # Truncate location_description to 100 characters and remove problematic characters
-                location_description = (
-                    location_description.replace(",", "").replace('"', "").strip()
-                )
-                location_description = location_description[:100]
-
-                # Write the row to CSV
-                writer.writerow(
-                    [
-                        station_id,
-                        latitude,
-                        longitude,
-                        elevation,
-                        state,
-                        location_description,
-                        distance if distance else "",
-                        direction if direction else "",
-                    ]
-                )
+def read_stations(path):
+    """Yield each station in the United States that has a complete location."""
+    with open(path, encoding="utf-8") as station_list:
+        for line in station_list:
+            if not line.lower().startswith("us"):
+                continue
+            station_id, latitude, longitude, elevation, state = (
+                line[start:end].strip() for start, end in ((0, 11), (12, 20), (21, 30), (31, 37), (38, 40))
+            )
+            if not (station_id and latitude and longitude and elevation and state):
+                continue
+            words = line[41:].split()
+            distance = direction = None
+            if len(words) >= 2 and DISTANCE.fullmatch(words[-2]) and DIRECTION.fullmatch(words[-1]):
+                *words, distance, direction = words
+            description = " ".join(words).replace(",", "").replace('"', "").strip()
+            yield {
+                "station_id": station_id, "latitude": float(latitude), "longitude": float(longitude),
+                "elevation": float(elevation), "state": state,
+                "location_description": description[:DESCRIPTION_LIMIT] or None,
+                "distance": float(distance) if distance else None, "direction": direction,
+            }

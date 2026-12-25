@@ -1,7 +1,8 @@
 services:
   timescale:
     image: !reset null
-    ports: !reset []
+    ports: !override
+      - "127.0.0.1::5432"
     volumes:
       - timescale:/var/lib/postgresql/data
     command:
