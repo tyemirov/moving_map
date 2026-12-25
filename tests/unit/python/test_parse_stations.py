@@ -32,6 +32,11 @@ def test_distance_and_direction_are_separated_from_description(parse):
     assert (station["location_description"], station["distance"], station["direction"]) == ("TOPEKA", 5.2, "NNW")
 
 
+def test_an_unknown_elevation_is_a_missing_value(parse):
+    (station,) = parse(station_record(elevation="-999.9"))
+    assert station["elevation"] is None
+
+
 def test_station_without_a_description_has_no_text(parse):
     assert parse(station_record(description=""))[0]["location_description"] is None
 
