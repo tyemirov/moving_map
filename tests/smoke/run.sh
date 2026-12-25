@@ -3,6 +3,36 @@ set -euo pipefail
 
 smoke_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 root=$(cd -- "$smoke_dir/../.." && pwd)
+
+# Run the named tests, or the complete suite when no name is given.
+available_tests=(imports refresh map)
+selected_tests=("$@")
+if (( $# == 0 )); then
+    selected_tests=("${available_tests[@]}")
+fi
+
+is_selected() {
+    [[ " ${selected_tests[*]} " == *" $1 "* ]]
+}
+
+for test_name in "${selected_tests[@]}"; do
+    case "$test_name" in
+        imports|refresh|map) ;;
+        *)
+            printf 'Unknown integration test: %s\nAvailable tests: %s\n' "$test_name" "${available_tests[*]}" >&2
+            exit 2
+            ;;
+    esac
+done
+printf 'Integration tests: %s\n' "${selected_tests[*]}"
+
+if is_selected map; then
+    git -C "$root" submodule update --init images/CrunchyData/pg_tileserv
+    npm ci --prefix "$root/frontend"
+    npm run build --prefix "$root/frontend"
+    (cd -- "$root/frontend" && npx --no-install playwright install --only-shell chromium)
+fi
+
 umask 077
 scratch=$(mktemp -d)
 
@@ -51,13 +81,30 @@ source "$root/data/scripts/common.sh"
 source "$smoke_dir/imports.sh"
 source "$smoke_dir/refresh.sh"
 
-compose build
-compose up -d --no-build --wait --wait-timeout 120 timescale nominatim
-run_psql -f - < "$smoke_dir/fixtures/map.sql"
+if is_selected map; then
+    compose build
+    compose up -d --no-build --wait --wait-timeout 120 timescale nominatim
+else
+    compose build timescale
+    compose up -d --no-build --wait --wait-timeout 120 timescale
+fi
+
+if is_selected imports || is_selected map; then
+    run_psql -f - < "$smoke_dir/fixtures/map.sql"
+fi
+if is_selected imports; then
+    check_imports "$smoke_dir/fixtures" "$root/data/scripts"
+fi
+if is_selected refresh; then
+    check_data_refresh "$root"
+fi
+if ! is_selected map; then
+    exit 0
+fi
+
+# Installing the tile function again must succeed.
 run_psql -f - < "$root/data/sql/get_ws_days_by_temp_observations_range.sql"
 run_psql -f - < "$root/data/sql/get_ws_days_by_temp_observations_range.sql"
-check_imports "$smoke_dir/fixtures" "$root/data/scripts"
-check_data_refresh "$root"
 
 run_psql -Atq -c "
     SELECT encode(ST_AsMVT(tiles, 'us_counties'), 'hex')
