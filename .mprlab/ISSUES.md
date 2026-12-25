@@ -374,10 +374,10 @@ Format: `- [ ] [B042] (P1) {I007} Title`
 
   Progress:
   - The manifest, `make deploy`, and the images of the deployed services exist. `fwd app-validate` of v9.3.56 accepts the manifest with placeholder values.
-  - The deployed tile service applies the pending migrations before it serves the layers. After a failure it answers with the cause and tries again, because a service must not stop when a dependency fails. The integration test `deployment` starts the services of the manifest and covers a pending and a failed migration.
+  - The deployed tile service applies the pending migrations before it serves the layers. After a failure it answers with an error, writes the cause to its log, and tries again, because a service must not stop when a dependency fails. The integration test `deployment` starts the services of the manifest and covers a pending and a failed migration. For the geocoder it covers only an empty volume.
   - The manifest can order the start of two services, but it cannot make one wait until another is ready. TileServer GL, Nominatim, and the proxy do not use the map database, so they can start while the migrations run.
   - The geocoder uses named volumes and refuses to start without a completed import. A one-time check served a small import with the default 64 MB of shared memory.
-  - FWD copies every tracked file and refuses a Git submodule. The `pg_tileserv` build now downloads its exact source commit instead.
+  - FWD copies every tracked file and refuses a Git submodule. The `pg_tileserv` build now downloads its exact source commit instead. FWD also refuses untracked files, so the owner must first move the files in the old `images/CrunchyData` directory of the primary checkout.
   - The owner prepares the host with the steps in `README.md` before the first deployment.
 
   Validation:

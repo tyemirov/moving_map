@@ -31,6 +31,13 @@ def test_the_proxy_reaches_each_service_by_its_name_and_port():
         assert SERVICES[name]["ports"] == [{"container_port": int(port)}]
 
 
+def test_the_public_route_waits_longer_than_the_proxy():
+    routes = (REPOSITORY / "images/nginx/service-routes.conf").read_text()
+    limit = int(re.search(r"proxy_read_timeout (\d+)s;", routes).group(1))
+    transport = ROUTE["handlers"][0]["transport"]
+    assert min(transport["response_header_timeout_seconds"], transport["read_timeout_seconds"]) > limit
+
+
 def test_only_the_proxy_is_published_on_the_host():
     published = [name for name, service in SERVICES.items() if any("host_port" in port for port in service.get("ports", []))]
     assert published == ["proxy"]

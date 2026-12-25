@@ -157,7 +157,7 @@ mprlab_resources:
                 - volume: database
                   target: /var/lib/postgresql/data
             # Applies the pending migrations before it serves the layers. After a failed migration
-            # it answers each request with the cause, which stops the deployment.
+            # it answers each request with an error, which stops the deployment.
             - id: pg-tileserv
               image:
                 artifact: pg-tileserv-image
@@ -326,11 +326,13 @@ mprlab_resources:
               - id: services
                 path_prefix: /
                 upstream: moving-map.http
+                # The proxy stops a slow request after 60 seconds with an error that names the
+                # service. These limits are longer, so that the error reaches the browser.
                 transport:
                   protocol: http
                   dial_timeout_seconds: 10
-                  response_header_timeout_seconds: 60
-                  read_timeout_seconds: 60
+                  response_header_timeout_seconds: 75
+                  read_timeout_seconds: 75
             verification:
               http:
                 - id: layers

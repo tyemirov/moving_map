@@ -15,7 +15,7 @@ def read_manifest():
     return yaml.safe_load(MANIFEST.read_text())["mprlab_resources"]
 
 
-def compose_project(name, private_values):
+def compose_project(private_values, tile_release):
     """Return the project, with local images, volumes, and ports instead of the production ones."""
     manifest = read_manifest()
     (project,) = manifest["targets"]["docker_compose"]["projects"]
@@ -41,7 +41,8 @@ def compose_project(name, private_values):
                 for item in declared.get("environment", [])
             },
             "volumes": [
-                *(f"{mount['volume']}:{mount['target']}" for mount in declared.get("mounts", [])),
+                *(f"{mount['volume']}:{mount['target']}{':ro' if mount.get('read_only') else ''}"
+                  for mount in declared.get("mounts", [])),
                 *(f"{ROOT / asset['source']}:{asset['target']}:ro" for asset in declared.get("assets", [])),
             ],
             "ports": [f"127.0.0.1::{port['container_port']}" for port in declared.get("ports", [])],
@@ -51,8 +52,11 @@ def compose_project(name, private_values):
     services = {declared["id"]: service(declared) for declared in project["services"]}
     services["timescale"]["command"] += SMALL_DATABASE
     services["timescale"]["ports"] = ["127.0.0.1::5432"]
-    return {"name": name, "services": services, "volumes": {volume["id"]: {} for volume in project["volumes"]}}
+    volumes = {volume["id"]: {} for volume in project["volumes"]}
+    # The owner creates each production volume in this way.
+    volumes["tile-release"] = {"driver": "local", "driver_opts": {"type": "none", "o": "bind", "device": tile_release}}
+    return {"services": services, "volumes": volumes}
 
 
-def write_compose_project(path, name, private_values):
-    path.write_text(json.dumps(compose_project(name, private_values)))
+def write_compose_project(path, private_values, tile_release):
+    path.write_text(json.dumps(compose_project(private_values, tile_release)))

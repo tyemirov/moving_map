@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Apply the pending migrations of the map database, and then serve its layers with pg_tileserv.
 
-Until the database is ready, each request gets an error that names the cause:
+Until the database is ready, each request gets an error that names it and its state:
 503 while the preparation continues, and 500 after it failed. The service tries again.
 """
 
@@ -15,12 +15,12 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import NoReturn
+from urllib.parse import quote
 
-from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.exc import OperationalError
 
 from map_database.connection import DATABASE_PORT, ConnectionSettings
 from map_database.database import MapDatabase
-from map_database.errors import MapDatabaseError
 
 LOGGER = logging.getLogger("moving_map.serve_layers")
 TILE_SERVICE = "/app/pg_tileserv"
@@ -92,33 +92,37 @@ def prepare(runtime: Runtime, database: MapDatabase, notice: Notice) -> list[str
     reported = ""
     while True:
         try:
-            return database.prepare()
+            database.connect()
         except OperationalError as error:
             failure: Exception = error
             now = runtime.clock()
             unavailable_since = now if unavailable_since is None else unavailable_since
             expected = now - unavailable_since < DATABASE_START_SECONDS
             notice.show(503 if expected else 500, "it does not accept connections")
-        except MapDatabaseError as error:
-            failure, unavailable_since = error, None
-            notice.show(500, str(error))
-        except SQLAlchemyError as error:
-            failure, unavailable_since = error, None
-            # The public answer leaves out the statement. The log has it.
-            notice.show(500, "a migration failed")
-        if str(failure) != reported:
-            reported = str(failure)
-            LOGGER.error("The map database is not ready, so its layers are not served: %s", reported)
+        else:
+            unavailable_since = None
+            notice.show(503, "it is being prepared")
+            try:
+                return database.prepare()
+            # A defect in a migration must not end the service, whatever its type.
+            except Exception as error:
+                failure = error
+                # Everyone can read this answer, so the names and statements stay in the log.
+                notice.show(500, "its migrations failed, and the log of the tile service has the cause")
+        description = f"{type(failure).__name__}: {failure}"
+        if description != reported:
+            reported = description
+            LOGGER.error("The map database is not ready, so its layers are not served. %s", description)
         runtime.sleep(RETRY_SECONDS)
 
 
-def main(runtime: Runtime, environment: Mapping[str, str]) -> NoReturn:
-    settings = read_environment(environment)
+def main(runtime: Runtime, settings: ConnectionSettings, environment: Mapping[str, str]) -> NoReturn:
     notice = runtime.open_notice()
     applied = prepare(runtime, runtime.open_database(settings), notice)
     LOGGER.info("The map database is ready. Applied migrations: %s", ", ".join(applied) or "none")
     notice.close()
-    address = settings.url.set(drivername="postgresql").render_as_string(hide_password=False)
+    user, password, name = (quote(value, safe="") for value in (settings.user, settings.password, settings.database))
+    address = f"postgresql://{user}:{password}@{settings.host}:{settings.port}/{name}"
     runtime.replace_process(TILE_SERVICE, [TILE_SERVICE], {**environment, "DATABASE_URL": address})
 
 
@@ -128,7 +132,8 @@ if __name__ == "__main__":
     # The first process of a container ignores this signal unless it has a handler.
     signal.signal(signal.SIGTERM, lambda number, frame: sys.exit(0))
     try:
-        main(SYSTEM_RUNTIME, os.environ)
+        database_settings = read_environment(os.environ)
     except ValueError as error:
         LOGGER.error("The tile service cannot start: %s", error)
         sys.exit(1)
+    main(SYSTEM_RUNTIME, database_settings, os.environ)

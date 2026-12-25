@@ -17,13 +17,14 @@ from deployment import write_compose_project
 from former_database import create_former_database
 from map_database.connection import ConnectionSettings
 from map_database.models import AppliedMigration
+from map_fixture import write_tile_release
 
 PROJECT = f"{os.environ['MOVING_MAP_PROJECT']}-deployment"
 START_SECONDS = 60
 PRIVATE_VALUES = {
     "postgres-database": "moving_map", "postgres-user": "owner",
     # An address must encode these characters.
-    "postgres-password": "p@ss/w:rd%#",
+    "postgres-password": "p@ss /w:rd%#",
 }
 
 
@@ -31,7 +32,7 @@ class Deployment:
     """The deployed services on this computer, with their own volumes."""
 
     def __init__(self, project_file):
-        self.compose = ["docker", "compose", "-f", str(project_file)]
+        self.compose = ["docker", "compose", "--project-name", PROJECT, "-f", str(project_file)]
 
     def run(self, *arguments):
         return subprocess.run([*self.compose, *arguments], capture_output=True, text=True)
@@ -72,9 +73,9 @@ class Deployment:
 @pytest.fixture
 def deployment():
     project_file = Path(os.environ["DEPLOYMENT_PROJECT_FILE"])
-    write_compose_project(project_file, PROJECT, PRIVATE_VALUES)
+    write_compose_project(project_file, PRIVATE_VALUES, os.environ["DEPLOYMENT_TILE_RELEASE"])
     deployment = Deployment(project_file)
-    deployment.succeed("build", "timescale", "pg-tileserv", "nominatim")
+    deployment.succeed("build")
     try:
         yield deployment
     finally:
@@ -125,6 +126,19 @@ def test_a_failed_migration_stops_the_deployment(deployment):
         assert time.monotonic() < deadline
         time.sleep(1)
     assert len(database.rows(AppliedMigration)) == 5
+
+
+def test_the_tile_archives_are_served_from_a_volume_that_refers_to_a_directory(deployment):
+    # The archive needs only the name of the layer.
+    write_tile_release(Path(os.environ["DEPLOYMENT_TILE_RELEASE"]), b"")
+    deployment.succeed("up", "-d", "--no-build", "tileserver", "proxy")
+    deadline = time.monotonic() + START_SECONDS
+    while deployment.get("/tileserver/health")[0] != 200:
+        assert time.monotonic() < deadline, deployment.succeed("logs", "tileserver")
+        time.sleep(1)
+    status, headers, body = deployment.get("/tileserver/data/us-counties.json")
+    assert (status, headers.get_all("Access-Control-Allow-Origin")) == (200, ["*"])
+    assert json.loads(body)["name"] == "Fixture counties"
 
 
 def test_the_geocoder_does_not_import_into_empty_volumes(deployment):

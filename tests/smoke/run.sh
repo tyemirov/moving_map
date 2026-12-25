@@ -45,6 +45,7 @@ export MOVING_MAP_NOMINATIM_DB="$scratch/unused-nominatim"
 export MOVING_MAP_NOMINATIM_FLATNODE="$scratch/unused-flatnode"
 # The deployment test writes its own Compose project here.
 export DEPLOYMENT_PROJECT_FILE="$scratch/deployment.json"
+export DEPLOYMENT_TILE_RELEASE="$scratch/deployed-tile-release"
 password=$(openssl rand -hex 24)
 printf 'POSTGRES_USER=smoke\nPOSTGRES_DB=smoke\nPOSTGRES_PASSWORD=%s\n' "$password" > "$MOVING_MAP_ENV_FILE"
 
@@ -61,7 +62,8 @@ cleanup() {
         status=1
     fi
     if [[ -f "$DEPLOYMENT_PROJECT_FILE" ]] &&
-        ! docker compose -f "$DEPLOYMENT_PROJECT_FILE" down --volumes --rmi local --timeout 10; then
+        ! docker compose --project-name "$MOVING_MAP_PROJECT-deployment" \
+            -f "$DEPLOYMENT_PROJECT_FILE" down --volumes --rmi local --timeout 10; then
         status=1
     fi
     rm -r -- "$scratch"
@@ -72,8 +74,8 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-mkdir -p -- "$MOVING_MAP_DATA/src" "$MOVING_MAP_TLS_DIR"
-chmod a+rx -- "$MOVING_MAP_DATA"
+mkdir -p -- "$MOVING_MAP_DATA/src" "$MOVING_MAP_TLS_DIR" "$DEPLOYMENT_TILE_RELEASE"
+chmod a+rx -- "$MOVING_MAP_DATA" "$DEPLOYMENT_TILE_RELEASE"
 certificate="$MOVING_MAP_TLS_DIR/moving-map.pem"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' \
     -addext 'subjectAltName=IP:127.0.0.1' \
