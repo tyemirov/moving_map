@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -105,10 +106,22 @@ def test_the_map_test_prepares_the_browser(run_suite, names):
     assert any("playwright install" in call for call in calls)
 
 
-def test_the_map_test_starts_the_geocoder_with_the_database(run_suite):
-    _, calls = run_suite("map", failing_command=MAP_FIXTURE)
+def test_the_geocoder_starts_after_the_startup_test(run_suite):
+    _, calls = run_suite("map", "startup", failing_command=MAP_FIXTURE)
     assert service_calls(calls, "build")[-1] == []
-    assert service_calls(calls, "up -d")[0][-2:] == ["timescale", "nominatim"]
+    startup_test = next(number for number, call in enumerate(calls) if call.endswith("test_startup.py"))
+    assert [arguments[-1] for arguments in service_calls(calls[:startup_test], "up -d")] == ["timescale"]
+    assert [arguments[-1] for arguments in service_calls(calls[startup_test:], "up -d")] == ["nominatim"]
+
+
+def test_the_integration_tests_refuse_another_project(monkeypatch):
+    monkeypatch.delenv("MOVING_MAP_PROJECT", raising=False)
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-c", str(SUITE.parent / "pytest.ini"), str(SUITE.parent / "test_startup.py")],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 2
+    assert "make test-integration TESTS=<names>" in result.stdout + result.stderr
 
 
 def test_every_run_removes_its_own_containers(run_suite):

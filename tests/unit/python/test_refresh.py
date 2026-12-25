@@ -321,7 +321,7 @@ def test_prepare_always_reloads_a_running_tile_service(system, pending, caplog):
     system.tile_service = "[::1]:7800"
     system.pages["http://[::1]:7800/index.json"] = "{}"
     refresh.main(system.runtime, ["prepare"])
-    assert system.commands[-1][-2:] == ["--retry-connrefused", "http://[::1]:7800/index.json"]
+    assert system.commands[-1][-2:] == ["--retry-all-errors", "http://[::1]:7800/index.json"]
     assert ("Applied migrations: baseline" in caplog.messages) == bool(pending)
 
 

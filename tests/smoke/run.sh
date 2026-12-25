@@ -83,13 +83,12 @@ export PYTHONDONTWRITEBYTECODE=1
 
 if is_selected map; then
     compose build
-    compose up -d --no-build --wait --wait-timeout 120 timescale nominatim
 else
     images=(timescale)
     if is_selected startup; then images+=(pg_tileserv); fi
     compose build "${images[@]}"
-    compose up -d --no-build --wait --wait-timeout 120 timescale
 fi
+compose up -d --no-build --wait --wait-timeout 120 timescale
 
 database_tests=()
 for test_name in "${selected_tests[@]}"; do
@@ -100,7 +99,8 @@ done
 if (( ${#database_tests[@]} > 0 )); then
     "$python" -m pytest -c "$smoke_dir/pytest.ini" "${database_tests[@]}"
 fi
-# This test restarts the database, which then listens on another port. It runs after the others.
+# This test restarts the database, which then listens on another port, and it needs the other
+# services stopped. It runs after the database tests and before the geocoder starts.
 if is_selected startup; then
     "$python" -m pytest -c "$smoke_dir/pytest.ini" "$smoke_dir/test_startup.py"
 fi
@@ -108,6 +108,7 @@ if ! is_selected map; then
     exit 0
 fi
 
+compose up -d --no-build --wait --wait-timeout 120 nominatim
 "$python" "$root/data/refresh.py" prepare
 PYTHONPATH="$root/data" "$python" "$smoke_dir/map_fixture.py" "$MOVING_MAP_DATA"
 
