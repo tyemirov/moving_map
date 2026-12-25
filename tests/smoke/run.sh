@@ -71,10 +71,10 @@ trap 'exit 143' TERM
 
 mkdir -p -- "$MOVING_MAP_DATA/src" "$MOVING_MAP_TLS_DIR"
 chmod a+rx -- "$MOVING_MAP_DATA"
-certificate="$MOVING_MAP_TLS_DIR/computercat+3.pem"
+certificate="$MOVING_MAP_TLS_DIR/moving-map.pem"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' \
     -addext 'subjectAltName=IP:127.0.0.1' \
-    -out "$certificate" -keyout "$MOVING_MAP_TLS_DIR/computercat+3-key.pem" \
+    -out "$certificate" -keyout "$MOVING_MAP_TLS_DIR/moving-map-key.pem" \
     2>"$scratch/openssl.log" || { cat "$scratch/openssl.log" >&2; exit 1; }
 
 python=${INTEGRATION_PYTHON:-$root/.venv/bin/python}

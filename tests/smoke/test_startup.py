@@ -30,7 +30,7 @@ class Website:
     """The HTTPS entry point of the test stack."""
 
     def __init__(self):
-        certificate = Path(os.environ["MOVING_MAP_TLS_DIR"]) / "computercat+3.pem"
+        certificate = Path(os.environ["MOVING_MAP_TLS_DIR"]) / "moving-map.pem"
         self.origin = f"https://{compose('port', 'nginx', '443').strip()}"
         self.security = ssl.create_default_context(cafile=certificate)
 

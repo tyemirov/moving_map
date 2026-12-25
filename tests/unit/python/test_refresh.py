@@ -381,9 +381,12 @@ def test_tile_layers_use_the_same_names_as_the_database_layers(system, cached_so
     assert layers == {"us_counties", "us_states", "us_zipcodes", "us_coastline", "countries", "us_border"}
 
 
-def test_the_default_tile_configuration_uses_the_release_names():
-    configuration = json.loads((refresh.DATA / "config.json").read_text())
-    assert set(configuration["data"]) == {name for name, *_ in refresh.TILESETS}
+def test_the_default_configuration_reads_the_documented_tile_release(system, cached_sources, tmp_path):
+    refresh.build_tiles(system.runtime, tile_options(cached_sources, tmp_path / "release"))
+    expected = json.loads((tmp_path / "release" / "config.json").read_text())
+    for archive in expected["data"].values():
+        archive["mbtiles"] = f"src/tile-release/{archive['mbtiles']}"
+    assert json.loads((refresh.DATA / "config.json").read_text()) == expected
 
 
 def test_tile_release_rejects_an_unsupported_census_year(system, tmp_path):

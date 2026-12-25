@@ -43,14 +43,14 @@ def run_make(checkout, tmp_path):
     for program in (docker, git, python):
         program.chmod(0o755)
 
-    def run(target, docker_status=0, prepare_status=0):
+    def run(target, *options, docker_status=0, prepare_status=0):
         inherited = {name: value for name, value in os.environ.items() if not name.startswith("MOVING_MAP_")}
         result = subprocess.run(
-            ["make", target], cwd=checkout, capture_output=True, text=True,
+            ["make", *options, target], cwd=checkout, capture_output=True, text=True,
             env={**inherited, "PATH": f"{programs}:{os.environ['PATH']}", "MOVING_MAP_PROJECT": "map-test",
                  "DOCKER_STATUS": str(docker_status), "PREPARE_STATUS": str(prepare_status)},
         )
-        return result.returncode, calls.read_text().splitlines()
+        return result.returncode, calls.read_text().splitlines() if calls.exists() else []
 
     return run
 
@@ -69,6 +69,11 @@ def test_down_ignores_a_compose_file_from_the_shell(run_make, tmp_path, monkeypa
     status, _ = run_make("down")
     assert status == 0
     assert seen.read_text() == "unset\n"
+
+
+@pytest.mark.parametrize("target", ["up", "down"])
+def test_a_dry_run_starts_and_stops_nothing(run_make, target):
+    assert run_make(target, "--dry-run") == (0, [])
 
 
 def test_up_prepares_the_database_before_the_other_services_start(run_make):

@@ -1,29 +1,29 @@
 {
+  "data": {
+    "us-counties": {
+      "mbtiles": "src/tile-release/us-counties.mbtiles"
+    },
+    "us-states": {
+      "mbtiles": "src/tile-release/us-states.mbtiles"
+    },
+    "us-zip-codes": {
+      "mbtiles": "src/tile-release/us-zip-codes.mbtiles"
+    },
+    "us-coastline": {
+      "mbtiles": "src/tile-release/us-coastline.mbtiles"
+    },
+    "countries": {
+      "mbtiles": "src/tile-release/countries.mbtiles"
+    },
+    "us-border": {
+      "mbtiles": "src/tile-release/us-border.mbtiles"
+    }
+  },
   "options": {
-    "serveAllFonts": true,
     "paths": {
       "root": "/data",
       "fonts": "/fonts"
-    }
-  },
-  "data": {
-    "us-border": {
-      "mbtiles": "src/tl_2023_us_border.mbtiles"
     },
-    "us-states": {
-      "mbtiles": "src/tl_2023_us_state.mbtiles"
-    },
-    "us-counties": {
-      "mbtiles": "src/tl_2023_us_county.mbtiles"
-    },
-    "us-zip-codes": {
-      "mbtiles": "src/tl_2023_us_zcta520.mbtiles"
-    },
-    "countries": {
-      "mbtiles": "src/ne_10m_admin_0_countries.mbtiles"
-    },
-    "us-coastline": {
-      "mbtiles": "src/tl_2023_us_coastline.mbtiles"
-    }
+    "serveAllFonts": true
   }
 }
