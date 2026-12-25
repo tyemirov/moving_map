@@ -5,7 +5,7 @@ import time
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import Column, Integer, MetaData, Table, inspect, select
+from sqlalchemy import Column, Integer, MetaData, Numeric, String, Table, inspect, select
 
 from former_database import AREA, FORMER_SOURCES, STATION, baseline_tables, create_former_database
 from map_database.models import CENTROIDS, AppliedMigration, Base, MapRefreshStatus, WeatherStationDays
@@ -32,7 +32,8 @@ def shape(database):
     with database.engine.connect() as connection:
         found = inspect(connection)
         return {
-            name: (found.get_pk_constraint(name), sorted(rule["name"] for rule in found.get_check_constraints(name)),
+            name: ({column["name"]: str(column["type"]) for column in found.get_columns(name)},
+                   found.get_pk_constraint(name), sorted(rule["name"] for rule in found.get_check_constraints(name)),
                    sorted(index["name"] for index in found.get_indexes(name)))
             for name in TABLES
         }
@@ -44,7 +45,15 @@ def model_differences(database):
 
     with database.engine.connect() as connection:
         context = MigrationContext.configure(connection, opts={"include_name": include, "compare_type": True})
-        return compare_metadata(context, Base.metadata)
+        differences = compare_metadata(context, Base.metadata)
+        # Alembic does not report a limit that only one side has.
+        for name, table in TABLES.items():
+            found = {column["name"]: column["type"] for column in inspect(connection).get_columns(name)}
+            differences += [
+                (name, column.name) for column in table.columns if isinstance(column.type, (String, Numeric))
+                and str(found[column.name]) != column.type.compile(dialect=connection.dialect)
+            ]
+        return differences
 
 
 def test_empty_and_populated_databases_get_the_current_shape(create_database, former):
@@ -109,11 +118,13 @@ def test_killed_preparation_continues_at_the_first_incomplete_migration(former):
 
 def test_unknown_table_shape_stops_before_any_change(create_database):
     database = create_database()
-    counties = Table("us_counties", MetaData(), Column("id", Integer, primary_key=True), Column("aland", Integer))
+    counties = Table("us_counties", MetaData(), Column("id", Integer, primary_key=True), Column("aland", Integer),
+                     Column("name", String), Column("awater", Numeric))
     counties.create(database.engine)
     output = database.fail("prepare")
     assert "us_counties.id is not expected" in output
     assert "us_counties.namelsad is missing" in output
-    assert "us_counties.aland has another type" in output
+    for name in ("aland", "name", "awater"):
+        assert f"us_counties.{name} has another type" in output
     assert "us_counties has another primary key" in output
     assert not inspect(database.engine).has_table("applied_migrations")

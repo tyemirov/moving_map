@@ -187,32 +187,59 @@ def connect(runtime):
     return settings, runtime.open_database(settings)
 
 
-def reload_layers(runtime, applied_migrations):
-    """Make a running pg_tileserv read the new table shapes. It keeps the old ones in memory."""
-    if not applied_migrations:
-        return
-    print(f"Applied migrations: {', '.join(applied_migrations)}")
+def reload_layers(runtime):
+    """Make a running pg_tileserv read the current table shapes. It keeps the old ones in memory."""
     address = published_address(runtime.run, COMPOSE, LAYER_SERVICE, LAYER_PORT)
     if address:
-        curl(runtime, f"http://{address[0]}:{address[1]}/index.json", stdout=subprocess.DEVNULL)
+        host, port = address
+        host = f"[{host}]" if ":" in host else host
+        curl(runtime, f"http://{host}:{port}/index.json", stdout=subprocess.DEVNULL)
 
 
-def finish_publication(runtime, settings, applied_migrations):
-    """Update the planner statistics and the tile service after the new data is served."""
-    try:
-        reload_layers(runtime, applied_migrations)
-        runtime.run([
-            *COMPOSE, "exec", "-T", "timescale", "vacuumdb", "--analyze", "--quiet",
-            "--username", settings.user, "--dbname", settings.database,
-        ], check=True)
-    except subprocess.CalledProcessError as error:
-        raise MapDatabaseError(f"The new data is published, but a later step failed: {error}") from error
+def update_statistics(runtime, settings):
+    """Give the query planner the statistics of the new rows."""
+    runtime.run([
+        *COMPOSE, "exec", "-T", "timescale", "vacuumdb", "--analyze", "--quiet",
+        "--username", settings.user, "--dbname", settings.database,
+    ], check=True)
+
+
+class FollowUp:
+    """Steps after a database change. A failed step must not hide that the change is complete."""
+
+    def __init__(self):
+        self.failures = []
+
+    def attempt(self, step, *arguments):
+        try:
+            step(*arguments)
+        except subprocess.CalledProcessError as error:
+            self.failures.append(str(error))
+
+    def report(self, change):
+        if self.failures:
+            raise MapDatabaseError(f"{change}, but another step failed: {'; '.join(self.failures)}")
+
+
+@contextmanager
+def open_loader(runtime, database, follow_up):
+    """Prepare the database and reload the layers before the new data is loaded."""
+    with database.open_loader() as loader:
+        if loader.applied_migrations:
+            print(f"Applied migrations: {', '.join(loader.applied_migrations)}")
+        follow_up.attempt(reload_layers, runtime)
+        yield loader
 
 
 def prepare(runtime):
     _, database = connect(runtime)
     applied_migrations = database.prepare()
-    reload_layers(runtime, applied_migrations)
+    if applied_migrations:
+        print(f"Applied migrations: {', '.join(applied_migrations)}")
+    follow_up = FollowUp()
+    # An interrupted command can leave the layers of the tile service outdated, so always reload them.
+    follow_up.attempt(reload_layers, runtime)
+    follow_up.report("The map database is ready")
     print("The map database is ready.")
 
 
@@ -235,7 +262,8 @@ def refresh(runtime, args):
         weather_years = range(args.from_year, last_year + 1)
 
         settings, database = connect(runtime)
-        with database.open_loader() as loader:
+        follow_up = FollowUp()
+        with open_loader(runtime, database, follow_up) as loader:
             omitted = [str(year) for year in loader.stored_years() if year not in weather_years]
             if omitted:
                 raise ValueError(f"The refresh would remove these stored weather years: {', '.join(omitted)}")
@@ -256,8 +284,9 @@ def refresh(runtime, args):
                 loader.stage_readings(year, read_station_days(runtime, path, year))
             print("Publishing the map data", flush=True)
             loader.publish(tiger_year, sources)
-        finish_publication(runtime, settings, loader.applied_migrations)
+        follow_up.attempt(update_statistics, runtime, settings)
         show_status(database)
+        follow_up.report("The new data is published")
 
 
 def build_tile(runtime, path, bundle, name, layer, zoom):
@@ -313,6 +342,8 @@ def read_postal_codes(lines):
     if missing:
         raise ValueError(f"Missing PostalPro fields: {', '.join(sorted(missing))}")
     for number, row in enumerate(rows, 2):
+        if None in row or None in row.values():
+            raise ValueError(f"Expected {len(rows.fieldnames)} fields on workbook row {number}")
         for name, width in POSTAL_WIDTHS.items():
             # Spreadsheets can store a code as a decimal number.
             value = row[name].strip().removesuffix(".0")
@@ -352,10 +383,11 @@ def load_postal(runtime, args):
             content, source = postal_workbook(runtime, args, cache)
     records = list(read_postal_codes(io.StringIO(content, newline="")))
     _, database = connect(runtime)
-    with database.open_loader() as loader:
+    follow_up = FollowUp()
+    with open_loader(runtime, database, follow_up) as loader:
         count = loader.replace_postal_codes(records)
-    reload_layers(runtime, loader.applied_migrations)
     print(json.dumps({**source, "zip_locale_rows": count}, indent=2))
+    follow_up.report("The ZIP codes are loaded")
 
 
 def read_sales_taxes(paths):
@@ -383,10 +415,11 @@ def load_sales_taxes(runtime, args):
         raise ValueError(f"No tax CSV files found in {args.directory}")
     records = read_sales_taxes(paths)
     _, database = connect(runtime)
-    with database.open_loader() as loader:
+    follow_up = FollowUp()
+    with open_loader(runtime, database, follow_up) as loader:
         count = loader.replace_sales_taxes(records)
-    reload_layers(runtime, loader.applied_migrations)
     print(json.dumps({"files": len(paths), "sales_tax_rows": count}, indent=2))
+    follow_up.report("The sales taxes are loaded")
 
 
 def show_status(database):
@@ -434,7 +467,8 @@ def parse_arguments(arguments):
     postal.add_argument("--offline", action="store_true")
     postal.add_argument("--file", type=Path, help="load a CSV copy of the workbook, such as data/us_zip_codes.csv")
     taxes = commands.add_parser("sales-tax", help="load the Avalara ZIP code CSV files")
-    taxes.add_argument("--directory", type=Path, default=DATA / "src/TAXRATES_ZIP5")
+    source_data = Path(os.environ.get("MOVING_MAP_DATA", DATA))
+    taxes.add_argument("--directory", type=Path, default=source_data / "src/TAXRATES_ZIP5")
     commands.add_parser("status", help="report the active data's coverage")
     geocoder = commands.add_parser("geocoder-status", help="compare the geocoder with its OSM feed")
     geocoder.add_argument("--replication-url", default=OSM_REPLICATION)

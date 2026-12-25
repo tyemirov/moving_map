@@ -33,10 +33,11 @@ ci: test test-integration
 
 # The map tables are prepared before pg_tileserv reads them. After a failure, the
 # other services still start, and the command reports the failure at the end.
-up: $(ENVIRONMENT)/.installed
+up:
 	git submodule update --init images/CrunchyData/pg_tileserv
 	status=0; \
 	bash images/start.sh --build --wait timescale && \
+		$(MAKE) --no-print-directory install && \
 		$(ENVIRONMENT_PYTHON) data/refresh.py prepare || status=$$?; \
 	bash images/start.sh --build --wait || status=$$?; \
 	exit $$status

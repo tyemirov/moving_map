@@ -7,6 +7,7 @@ from alembic import command
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
+from alembic.util import CommandError
 from sqlalchemy import NullPool, create_engine, func, inspect, select
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session
@@ -35,9 +36,14 @@ class MapDatabase:
         self.migrations.attributes["engine"] = self.engine
 
     def _has_pending_migrations(self):
-        latest = ScriptDirectory.from_config(self.migrations).get_current_head()
+        known = ScriptDirectory.from_config(self.migrations)
         with self.engine.connect() as connection:
-            return MigrationContext.configure(connection).get_current_revision() != latest
+            current = MigrationContext.configure(connection).get_current_revision()
+        try:
+            known.get_revision(current)
+        except CommandError as error:
+            raise MapDatabaseError(f"Database {self.name} has the unknown migration {current}. Use newer code") from error
+        return current != known.get_current_head()
 
     def _completed_migrations(self):
         with Session(self.engine) as session:

@@ -87,6 +87,15 @@ def test_up_starts_the_other_services_when_the_preparation_fails(run_make):
     assert calls[-1].endswith("up -d --build --wait")
 
 
+def test_up_starts_the_other_services_without_a_python_environment(run_make, checkout, monkeypatch):
+    (checkout / ".venv" / ".installed").unlink()
+    monkeypatch.setenv("PYTHON", "false")
+    status, calls = run_make("up")
+    assert status != 0
+    assert calls[-1].endswith("up -d --build --wait")
+    assert not any("refresh.py" in call for call in calls)
+
+
 def test_up_starts_the_other_services_when_the_database_fails(run_make):
     status, calls = run_make("up", docker_status=1)
     assert status != 0

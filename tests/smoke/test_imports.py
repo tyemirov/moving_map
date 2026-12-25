@@ -63,9 +63,12 @@ def test_the_last_sales_tax_record_wins_and_gets_the_zip_code_shape(database, ta
     assert records == [(1, "KS", "00001", "Fixtureville, County", 0.08, 0.05, 0.03, 0.0, 0.0, 1, MULTIPOLYGON)]
 
     sales = tax_directory / "sales.csv"
-    sales.write_text(sales.read_text().replace("0.08", "invalid"))
-    database.fail("sales-tax", "--directory", tax_directory)
-    assert database.rows(SalesTax) == records
+    original = sales.read_text()
+    # The database rejects the missing state after it has removed the previous rows.
+    for damaged in (original.replace("0.08", "invalid"), original + ",00002,Town,0.06,0.05,0.01,0,0,1\n"):
+        sales.write_text(damaged)
+        database.fail("sales-tax", "--directory", tax_directory)
+        assert database.rows(SalesTax) == records
 
 
 def test_sales_taxes_need_the_zip_code_boundaries(database, tax_directory):

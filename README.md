@@ -12,6 +12,7 @@ make up
 ```
 
 `make up` starts the database, prepares its tables, and starts the other services.
+The preparation needs Python 3.11 or later and installs its libraries in `.venv`.
 If the preparation fails, the other services still start, and the command
 reports the cause and exits with an error.
 
@@ -132,8 +133,8 @@ date with the feed using `.venv/bin/python data/refresh.py geocoder-status`. A f
 import is required when the feed has retired updates needed by an older
 database. [Nominatim update documentation](https://nominatim.org/release-docs/4.4/admin/Update/)
 
-The sales tax loader takes ZIP-level CSVs from Avalara in `data/src/TAXRATES_ZIP5`
-or in the directory that `--directory` names. Use a current provider export and run
+The sales tax loader takes ZIP-level CSVs from Avalara in `$MOVING_MAP_DATA/src/TAXRATES_ZIP5`
+or in the directory that `--directory` names. An unset variable means `data`. Use a current provider export and run
 `.venv/bin/python data/refresh.py sales-tax` after a refresh, which loads the ZIP boundaries.
 [Avalara rate tables](https://www.avalara.com/us/en/taxrates/download-tax-tables.html)
 

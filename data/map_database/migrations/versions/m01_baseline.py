@@ -199,6 +199,19 @@ def column_differences(connection, tables):
                 yield f"{change[2]}.{name} {COLUMN_DIFFERENCES[change[0]]}"
 
 
+def size_differences(database, tables):
+    """Name each text or number column with another limit. Alembic does not report a missing limit."""
+    for name in sorted(tables):
+        found = {column["name"]: column["type"] for column in database.get_columns(name)}
+        for expected in BASELINE.tables[name].columns:
+            limits = [
+                tuple(getattr(column_type, limit, None) for limit in ("length", "precision", "scale"))
+                for column_type in (expected.type, found.get(expected.name, expected.type))
+            ]
+            if isinstance(expected.type, (String, Numeric)) and limits[0] != limits[1]:
+                yield f"{name}.{expected.name} {COLUMN_DIFFERENCES['modify_type']}"
+
+
 def primary_key_differences(database, tables):
     for name in sorted(tables):
         if database.get_pk_constraint(name)["constrained_columns"] != list(BASELINE.tables[name].primary_key.columns.keys()):
@@ -214,7 +227,10 @@ def upgrade():
     connection = op.get_bind()
     database = inspect(connection)
     existing = set(database.get_table_names()) & set(BASELINE.tables)
-    differences = [*column_differences(connection, existing), *primary_key_differences(database, existing)]
+    differences = [
+        *column_differences(connection, existing), *size_differences(database, existing),
+        *primary_key_differences(database, existing),
+    ]
     if differences:
-        raise MapDatabaseError(f"The existing map tables have another shape: {'; '.join(differences)}")
+        raise MapDatabaseError(f"The existing map tables have another shape: {'; '.join(dict.fromkeys(differences))}")
     BASELINE.create_all(connection, tables=[table for name, table in BASELINE.tables.items() if name not in existing])

@@ -66,7 +66,7 @@ def check_fields(path, model, fields):
 def read_boundaries(runtime, path, model):
     """Yield each shape in file order, in WGS 84, with the attributes that the model stores."""
     description = runtime.run(
-        gdal_command(path, "ogrinfo", "-json", "-so", shapefile(path)), check=True, capture_output=True, text=True,
+        gdal_command(path, "ogrinfo", "-json", "-so", shapefile(path)), check=True, stdout=subprocess.PIPE, text=True,
     )
     check_fields(path, model, json.loads(description.stdout)["layers"][0]["fields"])
     numbers = {name for name, column_type in attribute_columns(model).items() if isinstance(column_type, Numeric)}

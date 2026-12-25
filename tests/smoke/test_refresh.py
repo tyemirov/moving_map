@@ -95,7 +95,17 @@ def test_first_refresh_labels_each_boundary_at_its_center(published):
 def test_first_refresh_publishes_the_weather_layer(published):
     # Station 1 has two matching days in 2025 and one in 2026. Station 2 has one day in 2025.
     assert [row[:2] for row in published.rows(WeatherStationDays)] == [("US000000001", 1), ("US000000002", 1)]
-    assert len(published.rows(WeatherStationArea)) == 2
+
+
+def test_first_refresh_gives_each_station_the_area_nearest_to_it(published):
+    area = WeatherStationArea.geom
+    limits = func.ST_XMin(area), func.ST_XMax(area), func.ST_YMin(area), func.ST_YMax(area), func.ST_Area(area)
+    with published.session() as session:
+        rows = session.execute(select(*limits).order_by(WeatherStationArea.station_id)).all()
+    # The boundary is halfway between the stations at 98.5 and 98.4 degrees west.
+    assert rows == [
+        pytest.approx((-99, -98.45, 39, 40, 0.55), abs=1e-9), pytest.approx((-98.45, -98, 39, 40, 0.45), abs=1e-9),
+    ]
 
 
 def test_first_refresh_records_its_coverage_and_sources(published):

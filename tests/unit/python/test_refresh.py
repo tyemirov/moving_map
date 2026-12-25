@@ -104,6 +104,8 @@ class FakeSystem:
             return subprocess.run(command, **options)
         if "config" in command:
             return subprocess.CompletedProcess(command, 0, CONFIGURATION)
+        if "ps" in command:
+            return subprocess.CompletedProcess(command, 0, "timescale\npg_tileserv\n")
         if "port" in command:
             return subprocess.CompletedProcess(command, 0, self.tile_service if "7800" in command else "127.0.0.1:5432")
         if command[0] == "curl":
@@ -301,26 +303,46 @@ def test_refresh_that_omits_a_stored_year_stops_before_any_download(system, tmp_
 
 def test_failure_after_publication_says_that_the_data_is_published(system, cached_sources, boundary_reads):
     system.failing_program = "vacuumdb"
-    with pytest.raises(MapDatabaseError, match="The new data is published, but a later step failed"):
+    with pytest.raises(MapDatabaseError, match="The new data is published, but another step failed"):
         refresh.refresh(system.runtime, refresh_options(cached_sources))
     assert len(system.database.published) == 1
 
 
-def test_prepare_reloads_a_running_tile_service_after_a_schema_change(system, capsys):
-    system.database.pending = ["baseline"]
-    system.tile_service = "127.0.0.1:7800"
-    system.pages["http://127.0.0.1:7800/index.json"] = "{}"
-    refresh.main(system.runtime, ["prepare"])
-    assert system.commands[-1][-1] == "http://127.0.0.1:7800/index.json"
-    assert "Applied migrations: baseline" in capsys.readouterr().out
-
-
-@pytest.mark.parametrize(("pending", "address"), [([], "127.0.0.1:7800"), (["baseline"], "")])
-def test_prepare_leaves_the_tile_service_alone_without_a_reason(system, pending, address):
+@pytest.mark.parametrize("pending", [[], ["baseline"]])
+def test_prepare_always_reloads_a_running_tile_service(system, pending, capsys):
     system.database.pending = pending
-    system.tile_service = address
+    system.tile_service = "[::1]:7800"
+    system.pages["http://[::1]:7800/index.json"] = "{}"
+    refresh.main(system.runtime, ["prepare"])
+    assert system.commands[-1][-1] == "http://[::1]:7800/index.json"
+    assert ("Applied migrations: baseline" in capsys.readouterr().out) == bool(pending)
+
+
+def test_prepare_works_without_a_published_tile_service(system):
     refresh.main(system.runtime, ["prepare"])
     assert not any(command[0] == "curl" for command in system.commands)
+
+
+def test_a_stopped_refresh_has_already_reloaded_the_tile_service(system, tmp_path):
+    system.database.years = [2024]
+    system.tile_service = "127.0.0.1:7800"
+    system.pages["http://127.0.0.1:7800/index.json"] = "{}"
+    with pytest.raises(ValueError, match="would remove"):
+        refresh.refresh(system.runtime, refresh_options(tmp_path))
+    assert system.commands[-1][-1] == "http://127.0.0.1:7800/index.json"
+
+
+def test_a_failed_layer_reload_does_not_hide_the_loaded_data(system, cached_sources, boundary_reads, capsys):
+    system.tile_service = "127.0.0.1:7800"
+    system.failing_program = "http://127.0.0.1:7800/index.json"
+    with pytest.raises(MapDatabaseError, match="The new data is published, but another step failed"):
+        refresh.refresh(system.runtime, refresh_options(cached_sources))
+    assert any("vacuumdb" in command for command in system.commands)
+    copy = cached_sources / "zip.csv"
+    copy.write_text(POSTAL_HEADER + "AREA,DISTRICT,1,601,ADJUNTAS,1 MAIN,ADJUNTAS,PR,601,98\n")
+    with pytest.raises(MapDatabaseError, match="The ZIP codes are loaded, but"):
+        refresh.main(system.runtime, ["postal", "--file", str(copy)])
+    assert '"zip_locale_rows": 1' in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -405,6 +427,7 @@ def test_postal_workbook_is_found_on_the_official_page(system, tmp_path):
     ("container_output", "message"),
     [
         ("AREA NAME\nAREA\n", "Missing PostalPro fields"),
+        (POSTAL_HEADER + "AREA,DISTRICT,1,00501\n", "Expected 10 fields on workbook row 2"),
         (POSTAL_HEADER + "AREA,DISTRICT,1,ABC,TOWN,1 MAIN,TOWN,NY,501,12\n", "Invalid delivery ZIP on workbook row 2"),
     ],
 )
@@ -454,6 +477,15 @@ def test_an_invalid_tax_file_is_not_loaded(system, tmp_path, header, row, messag
     with pytest.raises(ValueError, match=message):
         refresh.main(system.runtime, ["sales-tax", "--directory", str(tmp_path)])
     assert system.database.loaded == {}
+
+
+def test_tax_files_come_from_the_selected_data_directory(system, tmp_path, monkeypatch):
+    directory = tmp_path / "src" / "TAXRATES_ZIP5"
+    directory.mkdir(parents=True)
+    tax_file(directory, "KS,00001,Town,0.06,0.05,0.01,0,0,1")
+    monkeypatch.setenv("MOVING_MAP_DATA", str(tmp_path))
+    refresh.main(system.runtime, ["sales-tax"])
+    assert len(system.database.loaded["taxes"]) == 1
 
 
 def test_a_directory_without_tax_files_is_reported(system, tmp_path):

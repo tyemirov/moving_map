@@ -29,6 +29,9 @@ class ConnectionSettings:
 
 def published_address(run, compose, service, port):
     """Return the host and port of a running service, or None when the project does not run or publish it."""
+    running = run([*compose, "ps", "--services", "--status", "running"], check=True, stdout=subprocess.PIPE, text=True)
+    if service not in running.stdout.split():
+        return None
     result = run([*compose, "port", service, str(port)], capture_output=True, text=True)
     host, separator, published = result.stdout.strip().rpartition(":")
     if result.returncode or not separator or not published.isdigit() or published == "0":
@@ -38,12 +41,14 @@ def published_address(run, compose, service, port):
 
 def read_connection_settings(run, compose):
     configuration = json.loads(
-        run([*compose, "config", "--format", "json"], check=True, capture_output=True, text=True).stdout
+        run([*compose, "config", "--format", "json"], check=True, stdout=subprocess.PIPE, text=True).stdout
     )
     address = published_address(run, compose, SERVICE, DATABASE_PORT)
     if address is None:
         raise MapDatabaseError(f"The map database of project {configuration['name']} is not running")
     environment = configuration["services"][SERVICE]["environment"]
-    return ConnectionSettings(
-        *address, environment["POSTGRES_DB"], environment["POSTGRES_USER"], environment["POSTGRES_PASSWORD"],
+    # Compose writes each dollar sign twice, so that its output is a valid Compose file.
+    database, user, password = (
+        environment[name].replace("$$", "$") for name in ("POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD")
     )
+    return ConnectionSettings(*address, database, user, password)
