@@ -1,1 +1,2 @@
+--requirement ../../requirements.txt
 pytest==8.4.2

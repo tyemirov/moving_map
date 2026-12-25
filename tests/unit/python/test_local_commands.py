@@ -18,6 +18,13 @@ def checkout(tmp_path):
     shutil.copy(REPOSITORY / "Makefile", root)
     for script in ("compose.sh", "start.sh", "stop.sh"):
         shutil.copy(REPOSITORY / "images" / script, root / "images")
+    environment = root / ".venv" / "bin"
+    environment.mkdir(parents=True)
+    # Make installs nothing when this marker is newer than the requirements.
+    (root / "requirements.txt").touch()
+    (root / "tests" / "unit").mkdir(parents=True)
+    (root / "tests" / "unit" / "requirements.txt").touch()
+    (root / ".venv" / ".installed").touch()
     return root
 
 
@@ -29,17 +36,19 @@ def run_make(checkout, tmp_path):
     calls = tmp_path / "docker-calls"
     docker = programs / "docker"
     docker.write_text(f'#!/bin/sh\necho "$PWD|$*" >> "{calls}"\nexit "${{DOCKER_STATUS:-0}}"\n')
+    python = checkout / ".venv" / "bin" / "python"
+    python.write_text(f'#!/bin/sh\necho "$PWD|python $*" >> "{calls}"\nexit "${{PREPARE_STATUS:-0}}"\n')
     git = programs / "git"
     git.write_text("#!/bin/sh\nexit 0\n")
-    for program in (docker, git):
+    for program in (docker, git, python):
         program.chmod(0o755)
 
-    def run(target, docker_status=0):
+    def run(target, docker_status=0, prepare_status=0):
         inherited = {name: value for name, value in os.environ.items() if not name.startswith("MOVING_MAP_")}
         result = subprocess.run(
             ["make", target], cwd=checkout, capture_output=True, text=True,
             env={**inherited, "PATH": f"{programs}:{os.environ['PATH']}", "MOVING_MAP_PROJECT": "map-test",
-                 "DOCKER_STATUS": str(docker_status)},
+                 "DOCKER_STATUS": str(docker_status), "PREPARE_STATUS": str(prepare_status)},
         )
         return result.returncode, calls.read_text().splitlines()
 
@@ -62,12 +71,36 @@ def test_down_ignores_a_compose_file_from_the_shell(run_make, tmp_path, monkeypa
     assert seen.read_text() == "unset\n"
 
 
-def test_up_builds_and_waits_for_the_services(run_make):
+def test_up_prepares_the_database_before_the_other_services_start(run_make):
     status, calls = run_make("up")
+    database, preparation, services = calls
     assert status == 0
-    assert len(calls) == 1
-    assert "--project-name map-test" in calls[0]
-    assert calls[0].endswith("up -d --build --wait")
+    assert "--project-name map-test" in database
+    assert database.endswith("up -d --build --wait timescale")
+    assert preparation.endswith("python data/refresh.py prepare")
+    assert services.endswith("up -d --build --wait")
+
+
+def test_up_starts_the_other_services_when_the_preparation_fails(run_make):
+    status, calls = run_make("up", prepare_status=1)
+    assert status != 0
+    assert calls[-1].endswith("up -d --build --wait")
+
+
+def test_up_starts_the_other_services_without_a_python_environment(run_make, checkout, monkeypatch):
+    (checkout / ".venv" / ".installed").unlink()
+    monkeypatch.setenv("PYTHON", "false")
+    status, calls = run_make("up")
+    assert status != 0
+    assert calls[-1].endswith("up -d --build --wait")
+    assert not any("refresh.py" in call for call in calls)
+
+
+def test_up_starts_the_other_services_when_the_database_fails(run_make):
+    status, calls = run_make("up", docker_status=1)
+    assert status != 0
+    assert calls[-1].endswith("up -d --build --wait")
+    assert not any("refresh.py" in call for call in calls)
 
 
 @pytest.mark.parametrize("target", ["up", "down"])

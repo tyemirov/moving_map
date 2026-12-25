@@ -7,14 +7,14 @@ const nominatimServer = new URL("/nominatim/", window.location.origin).href;
 const sourceNames = {
   usCounties: "public.us_counties", // Actual source-layer name for counties
   usCountiesCentroids: "public.us_counties_centroid", // Actual source-layer name for centroids
-  weatherStationsDaysByTempRange: "public.get_ws_days_by_temp_range",
+  weatherStationDays: "public.weather_station_days",
 };
 
 // Source layers
 const sourceLayers = {
   usCounties: "public.us_counties",
   usCountiesCentroids: "public.us_counties_centroid",
-  weatherStationsDaysByTempRange: "get_ws_days_by_temp_range",
+  weatherStationDays: "public.weather_station_days",
 };
 
 // Function to build tile URLs dynamically
@@ -31,9 +31,9 @@ const vectorUrls = {
     sourceNames.usCountiesCentroids,
     "?properties=county_name"
   ),
-  weatherStationsDaysByTempRange: buildTileUrl(
-    sourceNames.weatherStationsDaysByTempRange,
-      "?properties=avg_matching_days_per_year"
+  weatherStationDays: buildTileUrl(
+    sourceNames.weatherStationDays,
+    "?properties=avg_matching_days_per_year"
   ),
 };
 
@@ -43,7 +43,7 @@ export const config = {
   vectorSources: {
     usCounties: vectorUrls.usCounties,
     usCountiesCentroids: vectorUrls.usCountiesCentroids,
-    weatherStationsDaysByTempRange: vectorUrls.weatherStationsDaysByTempRange,
+    weatherStationDays: vectorUrls.weatherStationDays,
   },
   nominatimServer: {
     url: nominatimServer,
@@ -76,9 +76,9 @@ export const mapConfig = {
         minzoom: 4,
         maxzoom: 22,
       },
-      [config.sourceNames.weatherStationsDaysByTempRange]: {
+      [config.sourceNames.weatherStationDays]: {
         type: "vector",
-        tiles: [config.vectorSources.weatherStationsDaysByTempRange],
+        tiles: [config.vectorSources.weatherStationDays],
         minzoom: 8,
         maxzoom: 22,
       },
@@ -131,8 +131,8 @@ export const mapConfig = {
       {
         id: "us-voronoi-temperature",
         type: "fill",
-        source: config.sourceNames.weatherStationsDaysByTempRange,
-        "source-layer": config.sourceLayers.weatherStationsDaysByTempRange,
+        source: config.sourceNames.weatherStationDays,
+        "source-layer": config.sourceLayers.weatherStationDays,
         minzoom: 8,
         maxzoom: 22,
         paint: {

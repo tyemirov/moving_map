@@ -8,18 +8,20 @@ recovered Timescale image uses PostgreSQL 16, PostGIS 3.4, and TimescaleDB 2.16.
 on Linux amd64. Nominatim 4.4 uses PostgreSQL 14.
 
 ```sh
-git submodule update --init images/CrunchyData/pg_tileserv
-bash images/start.sh --build --wait timescale
-bash images/compose.sh exec -T timescale \
-    sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
-    < data/sql/get_ws_days_by_temp_observations_range.sql
-bash images/start.sh --build
+make up
 ```
 
-The database update builds the weather lookup index and installs the tile function.
-It expects `temperature_observations_by_year` and `temperature_weather_stations_areas`.
-Use a database copy to verify a restore before pointing Compose at
-the original files.
+`make up` starts the database, prepares its tables, and starts the other services.
+The preparation needs Python 3.11 or later and installs its libraries in `.venv`.
+If the preparation fails, the other services still start, and the command
+reports the cause and exits with an error.
+
+The preparation creates missing tables in an empty database and migrates an
+existing one. It keeps the existing records and stops if a table has an unknown
+shape. The `applied_migrations` table lists the completed migrations.
+Before the first preparation of an existing database, stop the map and copy the
+database directory. To prepare a running database without a restart, use
+`.venv/bin/python data/refresh.py prepare`.
 
 The map is served at `https://localhost:8443` with the certificates from
 `images/nginx/certs`. The configuration expects `computercat+3.pem` and
@@ -45,7 +47,7 @@ with `MOVING_MAP_ENV_FILE`.
   `MOVING_MAP_NOMINATIM_PORT`, `MOVING_MAP_PG_TILESERV_PORT`, and
   `POSTGRES_PORT` override the published ports.
 
-Stop the stack with `bash images/stop.sh` using the same `MOVING_MAP_PROJECT`.
+Stop the stack with `make down` using the same `MOVING_MAP_PROJECT`.
 
 ## Tests
 
@@ -62,48 +64,63 @@ make test-integration TESTS="imports refresh"
 ```
 
 - `imports` checks the ZIP code and sales tax loaders and their rollback.
-- `refresh` checks the map data refresh and a failed publication.
+- `refresh` checks the map data refresh, damaged releases, and simultaneous use.
+- `migrations` checks the preparation of empty and existing databases.
 - `map` checks the HTTPS map, tiles, and geocoding in Chromium before and after a
   stack restart. It also installs the frontend packages and Chromium.
 
-They need Linux amd64, Docker Compose, Python 3, curl, and OpenSSL. `map` also
+They need Linux amd64, Docker Compose, Python 3.11 or later, and OpenSSL. `map` also
 needs Git, Node.js 22, and the system libraries for Chromium. Without `TESTS`, the
 command runs the complete suite, which is reserved for an authorized delivery.
 
 ## Refresh map data
 
 The refresh command loads NOAA daily temperatures and station locations,
-Census TIGER/Line boundaries, and Natural Earth countries. It stages each
-source with PostgreSQL `COPY`, rebuilds the map layers, and publishes the
-validated tables in one transaction. By default it loads the weather history
-from 2014 through the newest available NOAA archive. `status` shows the actual
-last observation date, which depends on when stations report.
+Census TIGER/Line boundaries, and Natural Earth countries. It loads and checks
+every source, then publishes the changes in one transaction. The map shows the
+previous data until then, and a failed refresh leaves it unchanged. By default
+it loads the weather history from 2014 through the newest available NOAA archive.
+`status` shows the actual last observation date, which depends on when stations report.
 
 For the first refresh of a recovered installation, start Timescale with a
 separate empty `MOVING_MAP_TIMESCALE_DATA` directory and review the results
 before selecting the new database for the map. Python 3.11+, Docker, curl,
 gzip, and awk are required. The refresh uses GDAL in a temporary container.
 
+`make install` installs the Python libraries in `.venv`.
+
 ```sh
+make install
 bash images/start.sh --build --wait timescale
-python3 data/refresh.py run
-python3 data/refresh.py status
-python3 data/refresh.py postal
-python3 data/refresh.py tiles --output data/src/tile-release
+.venv/bin/python data/refresh.py run
+.venv/bin/python data/refresh.py status
+.venv/bin/python data/refresh.py postal
+.venv/bin/python data/refresh.py tiles --output data/src/tile-release
 ```
+
+These commands use the database of the selected `MOVING_MAP_PROJECT` and
+`MOVING_MAP_ENV_FILE`. Only one command can change a database at a time.
+
+The refresh stops in these cases:
+
+- The requested range leaves out a weather year that the database holds.
+- The new observations end earlier than the published ones.
+- A source has a missing, new, or wider field than the matching table. Older
+  TIGER releases can have other fields.
 
 Point `MOVING_MAP_DATA` at the completed tile release when starting the map.
 Use a new output directory for another tile release. Older releases
 have layer names such as `tl_2023_us_county`. Build a new release to get the current
 names, such as `us_counties`. The database records
-source URLs and checksums in `public.map_refresh_status.sources`. The tile
+source URLs, release years, modification times, and sizes in `public.map_refresh_status.sources`. The tile
 release records its sources in `sources.json`. The PostalPro loader reports
 the workbook URL and row count.
 
 Pass `--cache` to share downloaded files between checkouts. Use
 `--offline --through-year YEAR --tiger-year YEAR` to replay a captured map
 release. The tile command requires `--tiger-year YEAR` for offline use, and
-the postal command requires the recorded `--url`.
+the postal command requires the recorded `--url`. `postal --file data/us_zip_codes.csv`
+loads the older copy in this repository instead.
 
 ### Geocoding and sales tax
 
@@ -112,22 +129,14 @@ independently of the PostgreSQL map tables. For a fresh North America import,
 choose new empty database and flatnode directories and set
 `NOMINATIM_REPLICATION_URL=https://download.geofabrik.de/north-america-updates/`
 before starting the Nominatim service. Once it is ready, compare its data
-date with the feed using `python3 data/refresh.py geocoder-status`. A fresh
+date with the feed using `.venv/bin/python data/refresh.py geocoder-status`. A fresh
 import is required when the feed has retired updates needed by an older
 database. [Nominatim update documentation](https://nominatim.org/release-docs/4.4/admin/Update/)
 
-The sales tax loader takes ZIP-level CSVs from Avalara in
-`$MOVING_MAP_DATA/src/TAXRATES_ZIP5`. Use a current provider export and run
-`bash data/scripts/upload_sales_taxes.sh` after loading ZIP boundary data.
+The sales tax loader takes ZIP-level CSVs from Avalara in `$MOVING_MAP_DATA/src/TAXRATES_ZIP5`
+or in the directory that `--directory` names. An unset variable means `data`. Use a current provider export and run
+`.venv/bin/python data/refresh.py sales-tax` after a refresh, which loads the ZIP boundaries.
 [Avalara rate tables](https://www.avalara.com/us/en/taxrates/download-tax-tables.html)
-
-## Data tools
-
-`bash data/scripts/dpsql.sh 'SELECT current_database()'` runs SQL in the selected
-Compose project's Timescale service. The loaders use the same `MOVING_MAP_PROJECT`
-and `MOVING_MAP_ENV_FILE` settings. Export `MOVING_MAP_DATA` when source data is
-outside the checkout. Excel ZIP code imports use the Python dependencies in
-`requirements.txt` and may also take a CSV file as input.
 
 ## Backend Setup
 

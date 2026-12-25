@@ -5,7 +5,7 @@ smoke_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 root=$(cd -- "$smoke_dir/../.." && pwd)
 
 # Run the named tests, or the complete suite when no name is given.
-available_tests=(imports refresh map)
+available_tests=(imports refresh migrations map)
 selected_tests=("$@")
 if (( $# == 0 )); then
     selected_tests=("${available_tests[@]}")
@@ -17,7 +17,7 @@ is_selected() {
 
 for test_name in "${selected_tests[@]}"; do
     case "$test_name" in
-        imports|refresh|map) ;;
+        imports|refresh|migrations|map) ;;
         *)
             printf 'Unknown integration test: %s\nAvailable tests: %s\n' "$test_name" "${available_tests[*]}" >&2
             exit 2
@@ -76,10 +76,8 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' \
     -out "$certificate" -keyout "$MOVING_MAP_TLS_DIR/computercat+3-key.pem" \
     2>"$scratch/openssl.log" || { cat "$scratch/openssl.log" >&2; exit 1; }
 
-# Use the loaders' shared psql entry point for all fixture SQL.
-source "$root/data/scripts/common.sh"
-source "$smoke_dir/imports.sh"
-source "$smoke_dir/refresh.sh"
+python=${INTEGRATION_PYTHON:-$root/.venv/bin/python}
+export PYTHONDONTWRITEBYTECODE=1
 
 if is_selected map; then
     compose build
@@ -89,30 +87,21 @@ else
     compose up -d --no-build --wait --wait-timeout 120 timescale
 fi
 
-if is_selected imports || is_selected map; then
-    run_psql -f - < "$smoke_dir/fixtures/map.sql"
-fi
-if is_selected imports; then
-    check_imports "$smoke_dir/fixtures" "$root/data/scripts"
-fi
-if is_selected refresh; then
-    check_data_refresh "$root"
+database_tests=()
+for test_name in "${selected_tests[@]}"; do
+    if [[ "$test_name" != map ]]; then
+        database_tests+=("$smoke_dir/test_$test_name.py")
+    fi
+done
+if (( ${#database_tests[@]} > 0 )); then
+    "$python" -m pytest -c "$smoke_dir/pytest.ini" "${database_tests[@]}"
 fi
 if ! is_selected map; then
     exit 0
 fi
 
-# Installing the tile function again must succeed.
-run_psql -f - < "$root/data/sql/get_ws_days_by_temp_observations_range.sql"
-run_psql -f - < "$root/data/sql/get_ws_days_by_temp_observations_range.sql"
-
-run_psql -Atq -c "
-    SELECT encode(ST_AsMVT(tiles, 'us_counties'), 'hex')
-    FROM (
-        SELECT namelsad, ST_AsMVTGeom(ST_Transform(geom, 3857), ST_TileEnvelope(4, 3, 6)) AS geom
-        FROM us_counties
-    ) AS tiles
-" | python3 "$smoke_dir/make_mbtiles.py" "$MOVING_MAP_DATA"
+"$python" "$root/data/refresh.py" prepare
+PYTHONPATH="$root/data" "$python" "$smoke_dir/map_fixture.py" "$MOVING_MAP_DATA"
 
 check_stack() {
     local origin deadline

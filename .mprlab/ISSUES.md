@@ -81,7 +81,7 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   - No tracked file refers to a removed file.
   - `make test` and the affected integration tests pass.
 
-- [ ] [I004] (P1) {I003} Replace application-authored SQL with an ORM
+- [x] [I004] (P1) {I003} Replace application-authored SQL with an ORM
   Goal:
   Meet the mandatory database requirements without changing the published map.
 
