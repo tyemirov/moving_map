@@ -480,10 +480,14 @@ def main(runtime: Runtime, arguments: Sequence[str]) -> None:
             geocoder_status(runtime, options)
 
 
-if __name__ == "__main__":
-    # The libraries log their own details below the warning level.
+def configure_logging() -> None:
+    """Write the progress of the commands to standard error, with only the warnings of the libraries."""
     logging.basicConfig(format="%(message)s")
     logging.getLogger("moving_map").setLevel(logging.INFO)
+
+
+if __name__ == "__main__":
+    configure_logging()
     try:
         main(SYSTEM_RUNTIME, sys.argv[1:])
     except (ValueError, OSError, subprocess.CalledProcessError, MapDatabaseError, SQLAlchemyError) as error:
