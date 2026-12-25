@@ -193,7 +193,8 @@ def reload_layers(runtime):
     if address:
         host, port = address
         host = f"[{host}]" if ":" in host else host
-        curl(runtime, f"http://{host}:{port}/index.json", stdout=subprocess.DEVNULL)
+        # A starting service can reset the connection until it has read the database.
+        curl(runtime, "--retry-all-errors", f"http://{host}:{port}/index.json", stdout=subprocess.DEVNULL)
 
 
 def update_statistics(runtime, settings):

@@ -19,6 +19,13 @@ ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ["bash", str(ROOT / "images/compose.sh")]
 COMMAND = [sys.executable, str(ROOT / "data/refresh.py")]
 EMPTY_DATABASE = "template_postgis"
+TEST_PROJECT = "moving-map-smoke-"
+
+
+def pytest_sessionstart():
+    # The tests create databases and stop services, so they must never reach another project.
+    if not os.environ.get("MOVING_MAP_PROJECT", "").startswith(TEST_PROJECT):
+        pytest.exit("Run these tests with: make test-integration TESTS=<names>", returncode=2)
 
 
 class TestDatabase:

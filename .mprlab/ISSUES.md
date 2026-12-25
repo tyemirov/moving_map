@@ -96,7 +96,7 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   - The weather layer returns the same fixture values before and after the change.
   - A source review finds no application-authored SQL.
 
-- [ ] [I005] (P1) {I001} Align containers with the startup policy
+- [x] [I005] (P1) {I001} Align containers with the startup policy
   Goal:
   Keep independent map operations available when one service fails.
 

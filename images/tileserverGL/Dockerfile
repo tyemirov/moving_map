@@ -1,4 +1,5 @@
-# Base image
+# Base image: maptiler/tileserver-gl v5.7.0. The font stage uses node 22.
+# Compose builds this image as moving-map/tileserver. No registry holds it.
 FROM node:22-bookworm AS font-conversion
 
 # Install fontnik for TTF to PBF conversion
@@ -19,7 +20,7 @@ RUN chmod +x /usr/local/bin/convert-fonts.sh
 RUN /usr/local/bin/download-fonts.sh && /usr/local/bin/convert-fonts.sh
 
 # Stage 2: TileServer GL
-FROM maptiler/tileserver-gl
+FROM maptiler/tileserver-gl:v5.7.0
 
 # Copy converted fonts from the first stage
 COPY --from=font-conversion /fonts /fonts

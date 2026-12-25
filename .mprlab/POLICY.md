@@ -308,7 +308,7 @@ Before claiming completion:
 - The complete integration suite is `tests/smoke/run.sh`. It builds the containers, imports fixtures, and checks the map in Chromium.
 - `make test` runs the full unit suite with pytest and the Node.js test runner. It needs Python 3.11 or later and Node.js 22. Its first run installs the Python libraries in `.venv`.
 - Run part of the unit suite with `make test-python PYTEST_ARGS='-k <test name>'` or `make test-frontend`.
-- Run the affected integration tests with `make test-integration TESTS="<names>"`. The names are `imports`, `refresh`, `migrations`, and `map`.
+- Run the affected integration tests with `make test-integration TESTS="<names>"`. The names are `imports`, `refresh`, `migrations`, `startup`, and `map`.
 - `make test-integration` without `TESTS` runs the complete integration suite, and `make ci` runs both suites.
 - `make deploy` does not exist yet. Issue `F001` adds it.
 - `.github/workflows/unit-tests.yml` runs `make test` for every pull request and every push to `master`. No workflow runs the integration suite.
