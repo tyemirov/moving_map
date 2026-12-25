@@ -69,8 +69,8 @@ completed migrations. Before the first preparation of an existing database, stop
 map and copy the database directory.
 
 If the database preparation fails or a service stops, the other services still run, and
-`make up` ends with an error. A missing directory or a failed image build stops the
-command before it starts the services.
+`make up` ends with an error. A missing directory or a failed image build can stop the
+command after it started and prepared the database.
 
 A request to a stopped service gets an error that names the service.
 
@@ -209,8 +209,8 @@ and remove their containers and volumes at the end. Name the tests that a change
 - `imports` checks the ZIP code and sales tax loaders and their rollback.
 - `refresh` checks the map data refresh, damaged releases, and simultaneous use.
 - `migrations` checks the preparation of empty and existing databases.
-- `startup` checks that each service starts alone and that a stopped service affects only
-  its own route.
+- `startup` checks that nginx and pg_tileserv start without the other services, that tiles
+  return when the database starts, and that a stopped service affects only its own route.
 - `map` checks the HTTPS map in Chromium, including its failures and updates, before and
   after a restart. It installs the frontend packages and Chromium, which needs its system
   libraries.
